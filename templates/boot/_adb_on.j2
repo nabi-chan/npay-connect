@@ -1,0 +1,15 @@
+# What this boot does to USB debugging: 1 turn it on, 0 turn it off, empty: keep the user's choice.
+# The build option only sets the starting state of a new build; after that, USB debugging turned on or
+# off in Settings stays across reboots. "always" is the exception and turns it on at every boot.
+# npay-adb and npay-defaults share this decision; npay-defaults runs last and records the markers.
+ADB_SET=
+case "$NPAY_ADB" in
+    always) ADB_SET=1 ;;
+    off) [ "$(settings get global npay_adb_build)" != "$NPAY_BUILD" ] && ADB_SET=0 ;;
+    *)
+        if [ "$(settings get global npay_adb_build)" != "$NPAY_BUILD" ]; then
+            ADB_SET=1
+        elif [ "$(settings get global npay_adb_closed)" != "$NPAY_BUILD" ]; then
+            ADB_SET=0
+        fi ;;
+esac

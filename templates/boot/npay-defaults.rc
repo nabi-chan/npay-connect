@@ -1,0 +1,44 @@
+service npay-adb /system/bin/sh /system/bin/npay-adb
+    user root
+    group root
+    seclabel u:r:npay_boot:s0
+    oneshot
+    disabled
+
+service npay-keyboard /system/bin/sh /system/bin/npay-keyboard
+    user root
+    group root
+    seclabel u:r:npay_boot:s0
+    oneshot
+    disabled
+
+service npay-usb /system/bin/sh /system/bin/npay-usb
+    user root
+    group root
+    seclabel u:r:npay_boot:s0
+    oneshot
+    disabled
+
+service npay-defaults /system/bin/sh /system/bin/npay-defaults
+    user shell
+    group shell
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+# One after another, without blocking init. exec_start used to make init wait for each script, and on
+# 23.2 `am force-stop` in npay-keyboard never returned while init waited: init could not apply
+# sys.usb.config, so USB stayed unconfigured (adbd: "timed out while waiting for FUNCTIONFS_BIND") and
+# npay-defaults never started. Each script now starts when the previous one has stopped.
+on property:sys.boot_completed=1
+    start npay-adb
+
+# The USB-C switch follows USB debugging: turned on or off in Settings or by npay-defaults.
+on property:sys.usb.config=*
+    start npay-usb
+
+on property:sys.boot_completed=1 && property:init.svc.npay-adb=stopped
+    start npay-keyboard
+
+on property:sys.boot_completed=1 && property:init.svc.npay-keyboard=stopped
+    start npay-defaults

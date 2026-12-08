@@ -1,0 +1,8 @@
+{
+  "start.folder": "Folder for builds and backups",
+  "start.language": "Language",
+  "start.start_button": "Start",
+  "start.tools": "Tools and downloads folder",
+  "start.tools_env": "Using the folder set by the NPAY_TEMP environment variable.",
+  "start.tools_help": "Holds tools such as the JDK and Android SDK (about 3.4 GB) and downloaded GSIs. The default is the OS temp folder. Changing it downloads the tools again in the new place."
+}

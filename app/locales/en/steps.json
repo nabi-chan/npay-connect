@@ -1,0 +1,16 @@
+{
+  "steps.backup.detail": "Stock slot A recovery files and the backup zip",
+  "steps.backup.title": "Stock backup",
+  "steps.build.detail": "Add the reader service, policy and SDK to the GSI and make system.img",
+  "steps.build.title": "Build ROM",
+  "steps.dump.detail": "Read the whole eMMC over BROM (about 80 min, read-only)",
+  "steps.dump.title": "Pre-unlock backup",
+  "steps.install.detail": "Write slot A and verify the boot",
+  "steps.install.title": "Install ROM",
+  "steps.setup.detail": "Tools (JDK, Kotlin, adb/fastboot), Python environment, OS components, Android SDK",
+  "steps.setup.title": "Dependencies",
+  "steps.test.detail": "Python, C++ and Kotlin tests",
+  "steps.test.title": "Host tests",
+  "steps.unlock.detail": "Unlock seccfg and confirm it in the bootloader",
+  "steps.unlock.title": "Bootloader unlock"
+}

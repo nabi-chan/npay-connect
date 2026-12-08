@@ -1,0 +1,11 @@
+{
+  "build_sdk.bad_version": "버전 파일이 비었거나 공백이 들어 있어요: {path}",
+  "build_sdk.no_classes": "컴파일 결과에 class 파일이 없어요.",
+  "build_sdk.no_kotlinc": "kotlinc를 찾지 못했어요. --kotlinc로 지정하세요.",
+  "build_sdk.no_android_jar": "SDK Platform 35의 android.jar를 찾지 못했어요. --android-jar로 지정하세요.",
+  "build_sdk.done": "SDK jar를 만들었어요: {jar}\n소스 jar: {sources}",
+  "build_sdk.help.description": "Npay 하드웨어 Kotlin SDK를 앱에서 쓰는 jar와 소스 jar로 묶어요. 버전은 sdk/VERSION에서 읽어요.",
+  "build_sdk.help.kotlinc": "Kotlin 2.1.21 컴파일러 (기본: NPAY_KOTLINC 또는 PATH의 kotlinc)",
+  "build_sdk.help.android_jar": "SDK Platform 35의 android.jar (기본: ANDROID_JAR, ANDROID_HOME, 임시 폴더의 npay-connect/toolchain/android-sdk)",
+  "build_sdk.help.out": "결과를 둘 폴더 (기본 out/sdk)"
+}

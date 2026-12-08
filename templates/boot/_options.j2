@@ -1,0 +1,21 @@
+{#- Build option values for the boot scripts. Each script imports this with context and lists the values it reads. -#}
+{% macro options() -%}
+# Build options, rendered by app/scripts/build_rom.py.
+{% for name in varargs %}
+{% if name == "build" %}
+NPAY_BUILD={{ build_id }}
+{% elif name == "adb" %}
+NPAY_ADB={{ adb }}
+{% elif name == "screen" %}
+# Screen timeout in milliseconds, or "default" for the Android default.
+NPAY_SCREEN_TIMEOUT={{ screen_timeout_ms }}
+{% elif name == "setup" %}
+# First-boot setup: "skip" marks the setup wizards done and turns telemetry off once.
+NPAY_SETUP={{ setup | default("normal") }}
+{% elif name == "keyboard" %}
+NPAY_KEYBOARD={{ keyboard_languages | join(",") }}
+# Fingerprint of the keyboard settings file, so a changed file is applied again once.
+NPAY_KEYBOARD_PREFS={{ keyboard_prefs }}
+{% endif %}
+{% endfor %}
+{%- endmacro %}

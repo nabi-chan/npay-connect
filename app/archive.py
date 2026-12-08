@@ -1,0 +1,255 @@
+"""수십 GB를 다루는 파일 작업. 진행도는 tick(done, total) 콜백으로 알린다.
+
+결과물은 임시 이름에 쓰고 다 끝났을 때만 최종 이름으로 옮긴다. 중간에 멈춘 결과를 완성본으로 오인하지 않게 한다.
+"""
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+CHUNK = 8 << 20
+IS_WIN = os.name == "nt"
+FSCTL_SET_SPARSE = 0x000900C4
+
+
+def _copy(src, dst, tick, done, total):
+    for chunk in iter(lambda: src.read(CHUNK), b""):
+        dst.write(chunk)
+        done += len(chunk)
+        tick(done, total)
+    return done
+
+
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                  wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    k.DeviceIoControl.restype = wintypes.BOOL
+    k.SetEndOfFile.argtypes = [wintypes.HANDLE]
+    k.SetEndOfFile.restype = wintypes.BOOL
+    k.GetCompressedFileSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    k.GetCompressedFileSizeW.restype = wintypes.DWORD
+    return k
+
+
+def _handle(f):
+    import msvcrt
+    return msvcrt.get_osfhandle(f.fileno())
+
+
+def set_sparse(f):
+    """열린 파일 f를 희소 파일로 표시한다. 표시하지 못하면(exFAT·FAT) False.
+    APFS·ext4는 표시가 필요 없다. NTFS는 표시가 없으면 파일 끝 너머에 쓰거나 늘릴 때 그 사이를 0으로 실제로 쓴다."""
+    if not IS_WIN:
+        return True
+    import ctypes
+    from ctypes import wintypes
+    f.flush()
+    returned = wintypes.DWORD()
+    return bool(_kernel32().DeviceIoControl(_handle(f), FSCTL_SET_SPARSE, None, 0, None, 0,
+                                            ctypes.byref(returned), None))
+
+
+def set_size(f, size):
+    """열린 파일 f의 크기를 size로 바꾼다. Windows는 truncate로 늘리면 늘린 구간을 0으로 써 채우므로
+    파일 끝만 옮긴다(SetEndOfFile). 희소 표시를 한 파일이면 늘린 구간은 디스크를 쓰지 않는다."""
+    if not IS_WIN:
+        f.truncate(size)
+        return
+    import ctypes
+    f.seek(size)  # 버퍼를 비우고 운영체제의 파일 위치를 옮긴다
+    if not _kernel32().SetEndOfFile(_handle(f)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def allocated_size(path):
+    """파일이 디스크에서 실제로 차지하는 바이트. 모르면 None."""
+    if not IS_WIN:
+        blocks = getattr(Path(path).stat(), "st_blocks", None)
+        return None if blocks is None else blocks * 512
+    import ctypes
+    from ctypes import wintypes
+    high = wintypes.DWORD()
+    low = _kernel32().GetCompressedFileSizeW(str(path), ctypes.byref(high))
+    if low == 0xFFFFFFFF and ctypes.get_last_error():
+        return None
+    return (high.value << 32) | low
+
+
+def supports_sparse(folder):
+    """folder의 파일 시스템이 희소 파일(쓰지 않은 구간을 디스크에 두지 않음)을 지원하는지 시험 파일로 본다.
+    APFS·ext4·NTFS는 지원하고, exFAT·FAT는 늘린 구간을 0으로 실제로 써 채운다. 알 수 없으면 아니라고 본다."""
+    folder = Path(folder)
+    while not folder.exists() and folder != folder.parent:  # 아직 만들지 않은 세션 폴더면 있는 상위 폴더로 본다
+        folder = folder.parent
+    probe = folder / ".sparse-probe"
+    try:
+        with open(probe, "wb") as f:
+            if not set_sparse(f):
+                return False
+            set_size(f, 64 << 20)
+        used = allocated_size(probe)
+        return used is not None and used < (1 << 20)
+    except OSError:
+        return False
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def read_sums(folder):
+    sums = {}
+    path = Path(folder) / "SHA256SUMS"
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                digest, name = line.split(maxsplit=1)
+                sums[name.lstrip("*")] = digest.lower()
+    return sums
+
+
+def write_sums(folder, names, tick):
+    """언락 전 백업 파일의 SHA-256을 SHA256SUMS로 쓴다. 이미 있으면 거부한다."""
+    folder = Path(folder)
+    target = folder / "SHA256SUMS"
+    if target.exists():
+        raise ValueError("SHA256SUMS가 이미 있다.")
+    files = [folder / name for name in names]
+    total = sum(f.stat().st_size for f in files)
+    done, lines = 0, []
+    for f in files:
+        h = hashlib.sha256()
+        with f.open("rb") as src:
+            for chunk in iter(lambda: src.read(CHUNK), b""):
+                h.update(chunk)
+                done += len(chunk)
+                tick(done, total)
+        lines.append(f"{h.hexdigest()}  {f.name}\n")
+    target.write_text("".join(lines), encoding="utf-8")
+
+
+def make_zip(folder, dest, tick_zip, tick_verify):
+    """세션 폴더를 zip으로 묶고, 다시 읽어 SHA256SUMS와 대조한 뒤에만 최종 이름으로 옮긴다."""
+    folder, dest = Path(folder), Path(dest)
+    if dest.exists():
+        raise ValueError(f"이미 있다: {dest}")
+    # .state(mtkclient 접속 상태), .DS_Store 같은 숨은 파일은 넣지 않는다.
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith("."))
+    total = sum(p.stat().st_size for p in files)
+    part = dest.with_name(dest.name + ".part")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    done = 0
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+        for p in files:
+            info = zipfile.ZipInfo.from_file(p, f"{dest.stem}/{p.relative_to(folder).as_posix()}")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with p.open("rb") as src, zf.open(info, "w", force_zip64=True) as out:
+                done = _copy(src, out, tick_zip, done, total)
+    sums = read_sums(folder)
+    done, bad = 0, None
+    with zipfile.ZipFile(part) as zf:
+        for info in zf.infolist():
+            name = info.filename.split("/", 1)[1]
+            h = hashlib.sha256()
+            with zf.open(info) as src:  # zipfile이 끝에서 CRC를 확인한다.
+                for chunk in iter(lambda: src.read(CHUNK), b""):
+                    h.update(chunk)
+                    done += len(chunk)
+                    tick_verify(done, total)
+            if name in sums and h.hexdigest() != sums[name]:
+                bad = name
+                break
+    if bad:  # Windows는 열려 있는 파일을 지울 수 없어 zip을 닫은 뒤에 지운다.
+        part.unlink()
+        raise ValueError(f"zip 안의 {bad}이 SHA256SUMS 기록과 다르다. zip을 지웠다.")
+    part.rename(dest)
+    return dest
+
+
+def unzip(zip_path, dest, tick):
+    """zip을 <dest>.part에 풀어 <dest>로 옮기고, emmc_user_full.bin이 있는 폴더를 돌려준다."""
+    dest = Path(dest).resolve()
+    if dest.exists():
+        raise ValueError(f"이미 있다: {dest}")
+    part = dest.with_name(dest.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    with zipfile.ZipFile(zip_path) as zf:
+        members = [i for i in zf.infolist() if not i.is_dir()]
+        total = sum(i.file_size for i in members)
+        done = 0
+        for info in members:
+            target = (part / info.filename).resolve()
+            if part not in target.parents:
+                raise ValueError(f"zip 안의 경로가 풀 폴더 밖을 가리킨다: {info.filename}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as out:
+                done = _copy(src, out, tick, done, total)
+    part.rename(dest)
+    return find_session(dest)
+
+
+def find_session(folder):
+    found = sorted(Path(folder).rglob("emmc_user_full.bin"))
+    if len(found) != 1:
+        raise ValueError("emmc_user_full.bin이 하나가 아니다.")
+    return found[0].parent
+
+
+def extract_7z(archive, dest, tick):
+    """배포판 .7z에서 .img 하나를 꺼낸다. 작업 스레드가 푸는 동안 파일 크기로 진행도를 알린다."""
+    import py7zr
+    dest = Path(dest)
+    with py7zr.SevenZipFile(archive) as z:
+        entries = [e for e in z.list() if e.filename.lower().endswith(".img")]
+    if len(entries) != 1:
+        raise ValueError(f"7z 안의 .img가 하나가 아니다: {[e.filename for e in entries]}")
+    entry = entries[0]
+    final = dest / Path(entry.filename).name
+    if final.exists():
+        raise ValueError(f"이미 있다: {final}")
+    tmp = dest / ".extract-tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    out = tmp / entry.filename
+    errors = []
+
+    def work():
+        try:
+            with py7zr.SevenZipFile(archive) as z:
+                z.extract(path=tmp, targets=[entry.filename])
+        except Exception as exc:  # 작업 스레드의 실패를 부른 쪽에서 보고한다.
+            errors.append(exc)
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        thread.join(0.5)
+        tick(out.stat().st_size if out.exists() else 0, entry.uncompressed)
+    if errors:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise ValueError(f"7z를 풀지 못했다: {errors[0]}")
+    out.rename(final)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return final
+
+
+def releases(out_dir):
+    """완성된 빌드(system.img와 manifest.json이 있는 폴더)를 최신순으로 [(경로, manifest, 만든 시각 문자열)]로 돌려준다.
+    화면 문구는 부르는 쪽(core.release_label)이 만든다."""
+    rows = []
+    for m in Path(out_dir).glob("*/manifest.json"):
+        if not (m.parent / "system.img").is_file():
+            continue
+        try:
+            j = json.loads(m.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(j, dict):
+            continue
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(m.stat().st_mtime))
+        rows.append((m.stat().st_mtime, m.parent, j, when))
+    return [(path, manifest, when) for _, path, manifest, when in sorted(rows, key=lambda r: r[0], reverse=True)]

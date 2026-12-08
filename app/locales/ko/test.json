@@ -1,0 +1,14 @@
+{
+  "test.failed.abort": "테스트가 실패했어요.",
+  "test.failed.ask": "테스트가 실패했어요. 그래도 계속할까요?",
+  "test.label.cxx": "C++ 컴파일",
+  "test.label.kotlin": "Kotlin 컴파일",
+  "test.label.python": "Python 테스트",
+  "test.result.failed": "실패가 있어요",
+  "test.result.ok": "실패 없음",
+  "test.section.cxx": "== C++ 프로토콜",
+  "test.section.kotlin": "== Kotlin SDK",
+  "test.section.python": "== Python",
+  "test.skip.cxx": "건너뛰어요: c++가 없어요",
+  "test.skip.kotlin": "건너뛰어요: kotlinc, java, android.jar가 모두 있어야 해요"
+}

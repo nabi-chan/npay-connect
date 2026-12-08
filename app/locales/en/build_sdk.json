@@ -1,0 +1,11 @@
+{
+  "build_sdk.bad_version": "The version file is empty or contains whitespace: {path}",
+  "build_sdk.no_classes": "The compiled output has no class files.",
+  "build_sdk.no_kotlinc": "kotlinc not found. Pass --kotlinc.",
+  "build_sdk.no_android_jar": "android.jar from SDK Platform 35 not found. Pass --android-jar.",
+  "build_sdk.done": "Built the SDK jar: {jar}\nSources jar: {sources}",
+  "build_sdk.help.description": "Packages the Npay hardware Kotlin SDK as a jar for apps, plus a sources jar. The version comes from sdk/VERSION.",
+  "build_sdk.help.kotlinc": "Kotlin 2.1.21 compiler (default: NPAY_KOTLINC or kotlinc on PATH)",
+  "build_sdk.help.android_jar": "android.jar from SDK Platform 35 (default: ANDROID_JAR, ANDROID_HOME, npay-connect/toolchain/android-sdk in the temp folder)",
+  "build_sdk.help.out": "Output directory (default out/sdk)"
+}

@@ -1,0 +1,77 @@
+#!/system/bin/sh
+{% from "boot/_options.j2" import options with context %}
+# This board has no battery. The health HAL reports "absent, 0 %, unplugged", which the settings and
+# quick settings screens show as 0 %. Present a battery that stays at 100 % and is not charging, so
+# no charging indicator is shown either. The override lasts until reboot, so it is applied on every
+# boot.
+# The order matters: a present battery at 0 % that is not charging makes BatteryService shut the
+# device down, so the level goes up before the battery is declared present.
+cmd battery set level 100
+cmd battery set ac 0
+cmd battery set status 3
+cmd battery set -f present 1
+
+# npay-adb and npay-keyboard get the same values and run before this script.
+{{ options("build", "adb", "screen", "keyboard", "setup") }}
+# USB debugging, over USB only: npay-adb (root) closes the stock vendor's unauthenticated TCP 5555,
+# and npay-usb moves the USB-C switch whenever USB debugging is turned on or off.
+{% include "boot/_adb_on.j2" %}
+if [ "$ADB_SET" = 1 ]; then
+    settings put global development_settings_enabled 1
+    settings put global adb_enabled 1
+elif [ "$ADB_SET" = 0 ]; then
+    settings put global adb_enabled 0
+    [ "$NPAY_ADB" = first-boot ] && settings put global npay_adb_closed "$NPAY_BUILD"
+fi
+settings put global npay_adb_build "$NPAY_BUILD"
+
+# Hardware test app (build option hw-test). It is installed as a normal app, once per build, so the
+# user can uninstall it and it stays uninstalled until a new build. -g grants its runtime permissions.
+# A newer copy the user installed (same signing key) is kept: pm refuses the downgrade.
+NPAY_HW_TEST={{ hw_test | default("exclude") }}
+if [ "$NPAY_HW_TEST" = include ] && [ "$(settings get global npay_hwtest_build)" != "$NPAY_BUILD" ]; then
+    pm install -r -g {{ hw_test_apk }} >/dev/null 2>&1
+    settings put global npay_hwtest_build "$NPAY_BUILD"
+fi
+
+# Skip the setup wizard (build option setup), once, on a device that has not finished setup. The
+# Google and LineageOS wizards are marked done and turned off, so the device comes up offline at the
+# home screen. Reporting the wizard would ask consent for (Google usage and diagnostics, location
+# accuracy) is never consented. The rest is turned off here; the user can turn it back on in Settings.
+if [ "$NPAY_SETUP" = skip ] && [ "$(settings get secure user_setup_complete)" != 1 ]; then
+    settings put global device_provisioned 1
+    settings put secure user_setup_complete 1
+    for wizard in com.google.android.setupwizard org.lineageos.setupwizard; do
+        pm disable-user --user 0 "$wizard" >/dev/null 2>&1
+    done
+    settings put secure send_action_app_error 0          # app crash reports
+    settings put global wifi_scan_always_enabled 0       # Wi-Fi scanning for location
+    settings put global ble_scan_always_enabled 0        # Bluetooth scanning for location
+    settings put global package_verifier_user_consent -1 # Play Protect: declined
+    settings put global package_verifier_enable 0
+    settings put global upload_apk_enable 0
+    bmgr enable false >/dev/null 2>&1                    # backup
+    content insert --uri content://lineagesettings/secure --bind name:s:stats_collection \
+        --bind value:i:0 >/dev/null 2>&1                 # LineageOS statistics
+    am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1
+fi
+
+{% include "boot/_signature.j2" %}
+# Screen timeout. "default" goes back to the AOSP default (60000 ms), but only from a value this
+# script can have set, so a value the user chose in Settings stays.
+if [ "$NPAY_SCREEN_TIMEOUT" != default ]; then
+    settings put system screen_off_timeout "$NPAY_SCREEN_TIMEOUT"
+else
+    case "$(settings get system screen_off_timeout)" in
+        {{ ours | join("|") }}) settings put system screen_off_timeout 60000 ;;
+    esac
+fi
+# Korean-capable keyboard instead of the AOSP one, when the build bundles it.
+IME=helium314.keyboard/.latin.LatinIME
+if ime list -a -s | grep -qxF "$IME"; then
+    ime enable "$IME" >/dev/null
+    ime set "$IME" >/dev/null
+    ime disable com.android.inputmethod.latin/.LatinIME >/dev/null
+fi
+settings put global npay_defaults "$SIG"
+exit 0

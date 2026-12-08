@@ -1,0 +1,5 @@
+# Defaults applied once per set of options (screen, keyboard and its settings file), so
+# later choices by the user stay until a build with different options is installed. npay-keyboard and
+# npay-defaults build the same marker; npay-defaults writes it.
+SIG="screen=$NPAY_SCREEN_TIMEOUT keyboard=$NPAY_KEYBOARD prefs=$NPAY_KEYBOARD_PREFS"
+[ "$(settings get global npay_defaults)" = "$SIG" ] && exit 0

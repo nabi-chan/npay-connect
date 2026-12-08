@@ -1,0 +1,6 @@
+{
+  "build_hwtest.help.description": "Builds only the hardware test app APK (for release). Signed with the same key as the APK in the ROM.",
+  "build_hwtest.help.out": "Path of the APK to build (.apk). An existing file is not overwritten",
+  "build_hwtest.out_exists": "Already exists, not overwriting: {path}",
+  "build_hwtest.out_suffix": "--out must end in .apk."
+}

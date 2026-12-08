@@ -1,0 +1,23 @@
+#!/system/bin/sh
+{% from "boot/_options.j2" import options with context %}
+# Root-side keyboard defaults: the bundled keyboard's settings (key borders, no toolbar, the layouts
+# chosen at build time with the first one selected). They live in the app's data folder, which only
+# root can write, so init runs this as root in our npay_boot domain (templates/boot/npay-boot.cil). It runs before
+# npay-defaults, which sets the marker read here.
+PKG=helium314.keyboard
+SRC=/system/etc/npay-keyboard-preferences.xml
+DIR=/data/user_de/0/$PKG
+PREFS=$DIR/shared_prefs
+{{ options("screen", "keyboard") }}
+{% include "boot/_signature.j2" %}
+[ -f "$SRC" ] && [ -d "$DIR" ] || exit 0
+# Bounded: on 23.2 this call once never returned during boot. A stuck call must not hold the chain.
+timeout 30 am force-stop "$PKG"
+mkdir -p "$PREFS"
+cp "$SRC" "$PREFS/${PKG}_preferences.xml"
+chmod 0771 "$PREFS"
+chmod 0660 "$PREFS/${PKG}_preferences.xml"
+# Files made here belong to root; give them the owner and the per-app label of the data directory.
+chown -R "$(stat -c %u:%g "$DIR")" "$PREFS"
+chcon -R "$(stat -c %C "$DIR")" "$PREFS"
+exit 0

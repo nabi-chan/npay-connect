@@ -1,0 +1,24 @@
+#!/system/bin/sh
+{% from "boot/_options.j2" import options with context %}
+# Root-side ADB defaults: no network ADB, and rooted debugging. The rooted debugging file can only be
+# written by root, so init runs this as root in our npay_boot domain (templates/boot/npay-boot.cil), before npay-defaults (which turns USB debugging on
+# or off and records npay_adb_build).
+{{ options("build", "adb") }}
+{% include "boot/_adb_on.j2" %}
+
+# Wired ADB only; the USB-C switch follows USB debugging through npay-usb (npay-defaults.rc). The stock vendor opens TCP 5555 on userdebug builds (service.adb.tcp.port), which
+# lets anyone on the network in without authorization; close it and restart adbd if it is already
+# listening.
+setprop service.adb.tcp.port 0
+[ "$(getprop init.svc.adbd)" = running ] && setprop ctl.restart adbd
+
+# Rooted debugging (Developer options) is set together with USB debugging when this boot sets it.
+# LineageOS keeps the switch in /data/adbroot/enabled, which only root can write, and the adb_root
+# service reads it once when it starts, so restart it after a change. With it on, `adb root` gives a
+# root shell over USB on debuggable builds.
+if [ -n "$ADB_SET" ] && [ -d /data/adbroot ] && [ "$(cat /data/adbroot/enabled 2>/dev/null)" != "$ADB_SET" ]; then
+    echo "$ADB_SET" > /data/adbroot/enabled
+    restorecon /data/adbroot/enabled
+    setprop ctl.restart adb_root
+fi
+exit 0

@@ -1,0 +1,14 @@
+{
+  "test.failed.abort": "Tests failed.",
+  "test.failed.ask": "Tests failed. Continue anyway?",
+  "test.label.cxx": "C++ compile",
+  "test.label.kotlin": "Kotlin compile",
+  "test.label.python": "Python tests",
+  "test.result.failed": "There were failures",
+  "test.result.ok": "No failures",
+  "test.section.cxx": "== C++ protocol",
+  "test.section.kotlin": "== Kotlin SDK",
+  "test.section.python": "== Python",
+  "test.skip.cxx": "Skipped: no c++",
+  "test.skip.kotlin": "Skipped: needs kotlinc, java and android.jar"
+}

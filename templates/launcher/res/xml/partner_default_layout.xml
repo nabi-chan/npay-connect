@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 홈 화면 기본 배치. 2026-12-14 KICC 기기에서 사용자가 맞춘 배치를 옮겼어요(Trebuchet 5x5).
+     Launcher3의 DefaultLayoutParser가 런처 배치가 비어 있을 때(새 설치, 초기화) 한 번 읽어요.
+     container -101은 아래 독(screen이 칸 번호), 없으면 홈 화면이에요. 없는 앱은 런처가 건너뛰어요. -->
+<favorites>
+    <appwidget packageName="com.android.deskclock" className="com.android.alarmclock.DigitalAppWidgetProvider" screen="0" x="0" y="0" spanX="5" spanY="2" />
+    <favorite container="-101" packageName="com.android.dialer" className="com.android.dialer.main.impl.MainActivity" screen="0" x="0" y="0" />
+    <favorite container="-101" packageName="com.android.messaging" className="com.android.messaging.ui.conversationlist.ConversationListActivity" screen="1" x="1" y="0" />
+    <favorite container="-101" packageName="com.android.contacts" className="com.android.contacts.activities.PeopleActivity" screen="2" x="2" y="0" />
+    <favorite container="-101" packageName="com.android.vending" className="com.android.vending.AssetBrowserActivity" screen="3" x="3" y="0" />
+    <favorite container="-101" packageName="org.lineageos.aperture" className="org.lineageos.aperture.CameraLauncher" screen="4" x="4" y="0" />
+</favorites>

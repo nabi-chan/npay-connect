@@ -1,6 +1,6 @@
 {
   "options.adb.always": "계속",
-  "options.adb.always_warning": "ADB를 계속 켜 두면 같은 네트워크에 있는 누구나 승인 없이 TCP 5555로 root 셸을 얻을 수 있어요. 그래도 계속 켜 둘까요?",
+  "options.adb.always_warning": "ADB를 계속 켜 두면 USB-C에 케이블을 꽂은 누구나 단말의 셸에 들어갈 수 있어요. 22.2는 승인 없이 root 셸까지 열리고, 23.2는 단말에서 처음 한 번 승인해야 해요. 켜 둔 동안에는 USB-C에 주변기기를 쓸 수 없어요. 무선(5555)은 열지 않아요. 그래도 계속 켜 둘까요?",
   "options.adb.first_boot": "설치 뒤 첫 부팅에만",
   "options.adb.label": "ADB 허용",
   "options.adb.off": "끄기",

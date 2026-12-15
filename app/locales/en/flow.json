@@ -23,7 +23,7 @@
   "flow.sudo.required": "This step can't continue without the administrator password.",
   "flow.sudo.wrong": "The password is incorrect.",
   "flow.task.overdue": "Taking longer than expected ({expect})",
-  "flow.tools.inside_program": "You cannot pick a folder inside the program folder ({path}); it is deleted after installation.",
+  "flow.tools.inside_program": "You can't choose a folder inside the program folder ({path}). It is deleted when installation finishes.",
   "flow.uninstall.no_zip": "There is no stock backup zip, so the program folder ({path}) was not deleted. It holds the pre-unlock backup.",
   "flow.uninstall.notice": "Installation is done. Outputs and backups are in {output}. The program folder ({path}) and the tools and downloads in the temp folder are deleted when you close the window.",
   "flow.unknown_step": "Unknown step: {step}",

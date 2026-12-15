@@ -20,6 +20,7 @@ description: Npay Connect 설치 도우미의 화면 문구(창, CLI, 설치 흐
 | --- | --- |
 | common | 공통 (시간 단위, 예/아니요 등). `app/runner.py`, `app/gui.py`, `app/gui_widgets.py`, `app/gui_dialogs.py` |
 | flow | `app/core.py`, `app/runner.py`(명령 실행), `app/folders.py`(산출물·도구 폴더) |
+| archive | `app/archive.py`(백업 zip, 7z 풀기) |
 | steps, test, dump, unlock, backup, build, install, session_pick | `app/core.py` |
 | setup | `app/setup_tools.py` |
 | options | `app/build_options.py`(빌드 옵션 항목), `app/core.py`(옵션 묻기) |

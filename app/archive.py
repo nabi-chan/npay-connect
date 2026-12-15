@@ -11,6 +11,8 @@ import time
 import zipfile
 from pathlib import Path
 
+from .i18n import t
+
 CHUNK = 8 << 20
 IS_WIN = os.name == "nt"
 FSCTL_SET_SPARSE = 0x000900C4
@@ -36,7 +38,7 @@ def _hash(src, tick, done, total):
 
 def _refuse_existing(path):
     if path.exists():
-        raise ValueError(f"이미 있다: {path}")
+        raise ValueError(t("archive.exists", path=path))
 
 
 def _kernel32():
@@ -133,7 +135,7 @@ def write_sums(folder, names, tick):
     folder = Path(folder)
     target = folder / "SHA256SUMS"
     if target.exists():
-        raise ValueError("SHA256SUMS가 이미 있다.")
+        raise ValueError(t("archive.sums_exists"))
     files = [folder / name for name in names]
     total = sum(f.stat().st_size for f in files)
     done, lines = 0, []
@@ -157,7 +159,7 @@ def make_zip(folder, dest, tick_zip, tick_verify):
     bad = _first_mismatch(part, read_sums(folder), tick_verify, total)
     if bad:  # Windows는 열려 있는 파일을 지울 수 없어 zip을 닫은 뒤에 지운다.
         part.unlink()
-        raise ValueError(f"zip 안의 {bad}이 SHA256SUMS 기록과 다르다. zip을 지웠다.")
+        raise ValueError(t("archive.zip_mismatch", name=bad))
     part.rename(dest)
     return dest
 
@@ -199,7 +201,7 @@ def unzip(zip_path, dest, tick):
         for info in members:
             target = (part / info.filename).resolve()
             if part not in target.parents:
-                raise ValueError(f"zip 안의 경로가 풀 폴더 밖을 가리킨다: {info.filename}")
+                raise ValueError(t("archive.zip_outside", name=info.filename))
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, open(target, "wb") as out:
                 done = _copy(src, out, tick, done, total)
@@ -210,7 +212,7 @@ def unzip(zip_path, dest, tick):
 def find_session(folder):
     found = sorted(Path(folder).rglob("emmc_user_full.bin"))
     if len(found) != 1:
-        raise ValueError("emmc_user_full.bin이 하나가 아니다.")
+        raise ValueError(t("archive.session_not_one"))
     return found[0].parent
 
 
@@ -221,7 +223,7 @@ def extract_7z(archive, dest, tick):
     with py7zr.SevenZipFile(archive) as z:
         entries = [e for e in z.list() if e.filename.lower().endswith(".img")]
     if len(entries) != 1:
-        raise ValueError(f"7z 안의 .img가 하나가 아니다: {[e.filename for e in entries]}")
+        raise ValueError(t("archive.img_not_one", names=", ".join(e.filename for e in entries) or "-"))
     entry = entries[0]
     final = dest / Path(entry.filename).name
     _refuse_existing(final)
@@ -244,7 +246,7 @@ def extract_7z(archive, dest, tick):
         tick(out.stat().st_size if out.exists() else 0, entry.uncompressed)
     if errors:
         shutil.rmtree(tmp, ignore_errors=True)
-        raise ValueError(f"7z를 풀지 못했다: {errors[0]}")
+        raise ValueError(t("archive.extract_failed", error=errors[0]))
     out.rename(final)
     shutil.rmtree(tmp, ignore_errors=True)
     return final

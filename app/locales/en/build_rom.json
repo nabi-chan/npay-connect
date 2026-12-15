@@ -11,7 +11,7 @@
   "build_rom.google.identity": "Google APK identity or privileged permissions mismatch: {package}",
   "build_rom.google.mount_config": "Unexpected GSI mount configuration.",
   "build_rom.google.permission_list": "Missing or ambiguous Google privileged permission list: {partition}",
-  "build_rom.help.adb": "ADB (TCP 5555, no authorization) and rooted debugging: first boot after install only | always | off (default off)",
+  "build_rom.help.adb": "USB ADB and rooted debugging (22.2 only): first-boot (first boot after install only) | always | off (default). Wireless 5555 stays closed",
   "build_rom.help.android_jar": "android.jar from SDK Platform 35",
   "build_rom.help.base": "Base GSI image (.img)",
   "build_rom.help.d8": "d8 from Build Tools (aapt2 must be next to it)",

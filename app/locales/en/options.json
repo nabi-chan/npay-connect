@@ -1,6 +1,6 @@
 {
   "options.adb.always": "Always",
-  "options.adb.always_warning": "If ADB stays on, anyone on the same network can get a root shell over TCP 5555 without authorization. Keep it on anyway?",
+  "options.adb.always_warning": "If ADB stays on, anyone who plugs a cable into USB-C can get a shell on the terminal. On 22.2 that is a root shell without authorization; on 23.2 the terminal has to approve the first connection. While it is on, USB-C peripherals cannot be used. Wireless (5555) stays closed. Keep it on anyway?",
   "options.adb.first_boot": "First boot after install only",
   "options.adb.label": "Allow ADB",
   "options.adb.off": "Off",

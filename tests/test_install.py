@@ -201,6 +201,39 @@ class ReleaseTest(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             self.assertEqual(rom.read_manifest(folder)[1], "gapps")
 
+    def test_update_checks_recorded_lineage(self):
+        """22.2와 23.2는 서명 키가 달라 update로 바꾸면 부팅하지 못한다. 기록이 다르면 멈추고, 없으면 경고만 한다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with patch("builtins.print") as said:
+                rom.check_update(folder, "23.2")  # 기록 없음: 경고만
+            self.assertIn("no install record", said.call_args[0][0])
+            rom.record_install(folder, "install", {"build_id": "abc"}, "gapps-23.2")
+            record = json.loads((folder / rom.INSTALLED).read_text())
+            self.assertEqual(record, {"lineage": "23.2", "variant": "gapps-23.2", "build_id": "abc"})
+            rom.check_update(folder, "23.2")
+            with self.assertRaisesRegex(ValueError, "LineageOS 23.2 and this build is 22.2"):
+                rom.check_update(folder, "22.2")
+            rom.record_install(folder, "restore", None, None)  # 순정으로 돌아가면 기록을 지운다
+            self.assertFalse((folder / rom.INSTALLED).exists())
+
+    def test_update_refused_before_any_write(self):
+        """main은 기록된 버전이 다르면 기기에 쓰기(flash) 전에 멈추고, 기록도 바꾸지 않는다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            rom.record_install(folder, "install", {}, "gapps")  # 22.2
+            argv = ["install_rom.py", "update", "--serial", "SN", "--backups", str(folder), "--release", str(folder),
+                    "--confirm", "KEEP-USERDATA:SN"]
+            with patch.object(sys, "argv", argv), patch.object(rom, "Device"), \
+                    patch.object(rom, "verify_backups", return_value=({"product": rom.PRODUCT}, ([], 0))), \
+                    patch.object(rom, "read_manifest", return_value=({}, "gapps-23.2")), \
+                    patch.object(rom, "release_image", return_value=folder / "system.img"), \
+                    patch.object(rom, "flash") as flash:
+                with self.assertRaisesRegex(ValueError, "signing keys differ"):
+                    rom.main()
+            flash.assert_not_called()
+            self.assertEqual(json.loads((folder / rom.INSTALLED).read_text())["lineage"], "22.2")
+
 
 class BackupCheck(unittest.TestCase):
     """7단계 백업 대조: 쓰기·복구에 쓰는 파일은 해시로, USER 원본은 크기만. 통과한 파일은 바뀌지 않았으면 다시 읽지 않는다."""

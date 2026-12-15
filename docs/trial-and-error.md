@@ -275,6 +275,7 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 - **근거**: 2026-12-14~15에 23.2 GAPPS를 실기기에 `install`·`update`로 올려 부팅, USB ADB, 부팅 스크립트 네 개를 확인했어요([23.2에서 root 부팅 스크립트가 막힌 일](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14), [Android가 뜬 뒤](#android가-뜬-뒤)).
 - **바뀐 것**: 창·CLI의 버전 기본값(`LINEAGE_DEFAULT`)이 23.2예요. 기본 빌드 이름은 23.2면 `npay-gapps`, 22.2면 `npay-gapps-22.2`처럼 버전을 붙여요. `--lineage`가 생기기 전의 빌드 manifest와 체크포인트에는 버전이 없어서, 이런 것은 그때 유일했던 22.2로 읽어요(`LINEAGE_LEGACY`).
 - **그대로인 것**: 22.2와 23.2는 플랫폼 서명 키가 달라, 버전을 바꿀 때는 `update`가 아니라 `install`(userdata 포맷)이에요. 빌드 manifest의 `profile` 값(`npay-nc1-kis-p10006-lineage-22.2`)은 `install_rom.py`가 설치 때 대조하는 식별자라, 바꾸면 이미 만든 빌드를 설치할 수 없어서 그대로 뒀어요. 버전은 `options.lineage`와 `variant`로 구분해요.
+- **스크립트에서도 막기 (2026-12-15)**: 처음에는 버전이 바뀌는 `update`를 설치 도우미(체크포인트의 `installed_lineage`)만 막았어요. 사용자가 `install_rom.py`에서도 막기로 했어요. bootloader에서는 기기의 버전을 읽을 수 없어서, `install`·`update`가 끝날 때 세션 폴더에 `installed.json`(`lineage`, `variant`, `build_id`)을 남기고 다음 `update`에서 다르면 기기에 쓰기 전에 멈춰요. `restore`는 기록을 지워요. 기록이 없을 때는 사용자가 거절 대신 경고만 하기로 정했어요. 그래서 이 기능 전에 설치한 기기는 여전히 손으로 확인해야 해요.
 
 ### 더 새 보안 패치 조사
 

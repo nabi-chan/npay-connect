@@ -351,6 +351,12 @@ The preflight only reads, so nothing was written to the device. Find the cause f
 - **Fix**: choose `install` (formats userdata) or `restore`. To keep your data, build again with the same version as the installed one and `update`.
 - If the checkpoint has no record, it only warns with `The version of the last ROM installed is unknown. …` and goes ahead with `update`. If the device had a different version installed, it cannot boot, so install again with `install`.
 
+### `The ROM last written to this device is LineageOS <version> and this build is <version>. …`
+
+- **Cause**: `install_rom.py` compared the build's version with the install record in the session folder (`installed.json`) and stopped the `update`. Nothing has been written to the device yet.
+- **Fix**: same as above. Use `install` or `restore`, or build again with the same version as the installed one.
+- If the session has no install record, it only warns with `Warning: this session has no install record, …` and continues. Devices installed before this check are in that case.
+
 ### `<mode> failed. Check the device mode (docs/troubleshooting.md).`
 
 This is when writing (`install`, `update`) stopped partway. The output shows the fastboot error or `<command> failed (exit code <n>).`. Once writing has begun, what to do depends on the power state, the current mode, and the last step that succeeded, so the tool does not restart automatically. [Install script steps](trial-and-error.en.md#install-script-steps)

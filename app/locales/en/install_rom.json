@@ -42,5 +42,7 @@
   "install_rom.backup.hashing": "Checking the SHA-256 of {size} GiB of backup files against SHA256SUMS.",
   "install_rom.device.switching": "Switching to {mode}. Waiting for USB to come back (up to about 2 minutes).",
   "install_rom.backup.remembered": "Not rereading files unchanged since the last check: {files}",
-  "install_rom.backup.size_only": "{files} is not used in this step, so only its size was checked (its hash was checked in steps 3 and 5)."
+  "install_rom.backup.size_only": "{files} is not used in this step, so only its size was checked (its hash was checked in steps 3 and 5).",
+  "install_rom.update.lineage_changed": "The ROM last written to this device is LineageOS {installed} and this build is {lineage}. The signing keys differ, so an update that keeps userdata cannot boot. Use install (wipes data) or restore.",
+  "install_rom.update.lineage_unknown": "Warning: this session has no install record, so the device's LineageOS version is unknown. If the device runs another version (22.2 vs 23.2), an update cannot boot. This build is {lineage}."
 }

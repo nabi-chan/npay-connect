@@ -10,7 +10,7 @@ description: Npay Connect 실기기(단말)에 접근하는 모든 작업 전에
 - 기기에 쓰는 일은 둘뿐이에요: seccfg 언락(`brom_unlock unlock`), A 슬롯 기록(`install_rom install|update|restore`).
 - 설치 흐름은 쓰기 전에 경고(예/아니요, 기본 '아니요')로 묻고, '예'면 스크립트의 `--confirm` 값을 채워요. **이 경고에 에이전트가 스스로 '예'라고 답하지 않아요.** 무엇을 쓰는지 사용자에게 설명하고 사용자의 답을 받아요. 스크립트를 직접 돌릴 때의 `--confirm` 값(`UNLOCK-SECCFG`, `ERASE-USERDATA:<시리얼>`, `KEEP-USERDATA:<시리얼>`, `RESTORE-A:<시리얼>`)도 사용자가 승인한 뒤에만 넣어요.
 - 언락 전에는 반드시 언락 전 eMMC 백업(3단계 dump)과 `SHA256SUMS`가 있어야 해요. 범위는 전체(기본) 또는 사용자가 고른 경우 userdata 빼기(`userdata-skipped.json`)예요. 에이전트가 스스로 userdata 빼기를 고르지 않아요. 순정 복구 파일과 zip(5단계 backup)은 설치 전에 있어야 해요.
-- `install`은 userdata를 지워요. 같은 배포판의 새 빌드면 `update`를 써요. 베이스(서명 키)가 다르면 `install`이 필요해요.
+- `install`은 userdata를 지워요. 같은 배포판의 새 빌드면 `update`를 써요. 베이스(서명 키)가 다르면 `install`이 필요해요. `install_rom.py update`는 세션 폴더의 설치 기록(`installed.json`)과 LineageOS 버전이 다르면 쓰기 전에 멈추고, 기록이 없으면 경고만 해요.
 - 연결된 기기의 시리얼이 체크포인트·`device.json`과 다르면 멈춰요.
 
 ## 쓰는 동안

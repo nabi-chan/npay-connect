@@ -750,7 +750,7 @@ Values that differ by version are in `Reference` (`REFERENCES`) in `build_rom.py
 | `ro.build.version.sdk` / `release` | `36` / `16` | `35` / `15` |
 | `ro.adb.secure` | `1` (approve on the device at first connection) | `0` |
 
-22.2 and 23.2 have different platform signing keys. When changing versions, use `install` (formats userdata), not `update`, which keeps userdata. The installer makes you choose again if `update` targets a version different from the recorded installed version, but calling `install_rom.py` by hand does not block it ([step 7](#7-rom-install)).
+22.2 and 23.2 have different platform signing keys. When changing versions, use `install` (formats userdata), not `update`, which keeps userdata. `install_rom.py` stops an `update` whose version differs from the install record in the session folder (`installed.json`), and the installer asks for the mode again before that. Without a record it only warns ([step 7](#7-rom-install)).
 
 The test app and home layout APK are signed with `--hw-test-keystore` (default `work/keys/npay-hwtest.p12`, password in the `.pass` file next to it). If it does not exist, the first build creates it with `keytool` and later builds reuse it. A separately distributed test app (`app/scripts/build_hwtest.py --out <file>.apk`, key with `--keystore`) must be signed with the same key so it and the app in the ROM can update each other. If you lose the key, you cannot update the same package, so keep a copy elsewhere.
 
@@ -1061,7 +1061,7 @@ Put the device in the bootloader (`enter_fastboot.py` from step 4) and first che
   --confirm "ERASE-USERDATA:$SERIAL"
 ```
 
-To replace this project's ROM on a device that already has it with a new build, use `update`. **`install_rom.py` does not block an `update` that changes the version.** 22.2 and 23.2 have different signing keys, so switching between them while keeping userdata leaves the device unable to boot. Before `update`, check yourself that the build's version matches the version installed on the device.
+To replace this project's ROM on a device that already has it with a new build, use `update`. 22.2 and 23.2 have different signing keys, so switching between them while keeping userdata leaves the device unable to boot. When `install` or `update` finishes, `install_rom.py` leaves an install record `installed.json` (`lineage`, `variant`, `build_id`) in the session folder, and on the next `update` it stops before writing anything if the build's version differs from that record. `restore` deletes the record. **Without a record (a device installed before this check or from another session) it only warns and continues**, so in that case check yourself before `update` that the build's version matches the version installed on the device.
 
 ```sh
 grep '"lineage"' "$RELEASE/manifest.json"                  # e.g. "lineage": "23.2"
@@ -1071,7 +1071,7 @@ adb -s "$SERIAL" reboot bootloader                         # or replug the adapt
   --confirm "KEEP-USERDATA:$SERIAL"
 ```
 
-If ADB is closed, check the LineageOS version on the device under Settings > About phone. The installer remembers the last installed version in the checkpoint (`installed_lineage`) and makes you choose again if `update` targets a different one. If there is no record, it only warns and continues.
+If ADB is closed, check the LineageOS version on the device under Settings > About phone. The installer also remembers the last installed version in the checkpoint (`installed_lineage`) and makes you choose again before calling the script if `update` targets a different one.
 
 Once the write starts, do not interrupt it. The installer also disables the stop button while it is writing to the device.
 

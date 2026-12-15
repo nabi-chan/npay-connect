@@ -42,5 +42,7 @@
   "install_rom.backup.hashing": "백업 파일 {size}GiB의 SHA-256을 SHA256SUMS와 대조해요.",
   "install_rom.device.switching": "{mode}로 전환해요. USB가 다시 잡힐 때까지 기다려요(최대 약 2분).",
   "install_rom.backup.remembered": "지난번 대조 뒤 바뀌지 않은 파일은 다시 읽지 않아요: {files}",
-  "install_rom.backup.size_only": "{files}는 이 단계에서 쓰지 않아 크기만 확인했어요(해시는 3·5단계에서 확인했어요)."
+  "install_rom.backup.size_only": "{files}는 이 단계에서 쓰지 않아 크기만 확인했어요(해시는 3·5단계에서 확인했어요).",
+  "install_rom.update.lineage_changed": "마지막으로 이 기기에 기록한 ROM은 LineageOS {installed}이고 이 빌드는 {lineage}예요. 서명 키가 달라 userdata를 남기는 update로는 부팅하지 못해요. install(데이터 지움)이나 restore를 쓰세요.",
+  "install_rom.update.lineage_unknown": "주의: 이 세션에는 설치 기록이 없어 기기의 LineageOS 버전을 몰라요. 기기에 다른 버전(22.2↔23.2)이 깔려 있으면 update로는 부팅하지 못해요. 이 빌드는 {lineage}예요."
 }

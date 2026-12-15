@@ -750,7 +750,7 @@ zip에서 다시 시작할 때 설치 도우미는 세션 폴더 대신 zip을 �
 | `ro.build.version.sdk` / `release` | `36` / `16` | `35` / `15` |
 | `ro.adb.secure` | `1` (처음 연결할 때 기기에서 승인) | `0` |
 
-22.2와 23.2는 플랫폼 서명 키가 달라요. 버전을 바꿀 때는 userdata를 남기는 `update`가 아니라 `install`(userdata 포맷)을 써야 해요. 설치 도우미는 기록해 둔 설치 버전과 다르면 `update`를 다시 고르게 하지만, `install_rom.py`를 손으로 부를 때는 막지 않아요([7단계](#7-rom-설치)).
+22.2와 23.2는 플랫폼 서명 키가 달라요. 버전을 바꿀 때는 userdata를 남기는 `update`가 아니라 `install`(userdata 포맷)을 써야 해요. `install_rom.py`는 세션 폴더의 설치 기록(`installed.json`)과 버전이 다르면 `update`를 멈추고, 설치 도우미는 그 전에 설치 방식을 다시 고르게 해요. 기록이 없으면 경고만 해요([7단계](#7-rom-설치)).
 
 점검 앱과 홈 배치 APK의 서명 키는 `--hw-test-keystore`(기본 `work/keys/npay-hwtest.p12`, 암호는 옆의 `.pass`)예요. 없으면 처음 빌드할 때 `keytool`로 만들고 다음부터 같은 키를 써요. 따로 배포하는 점검 앱(`app/scripts/build_hwtest.py --out <파일>.apk`, 키는 `--keystore`)도 같은 키로 서명해야 ROM에 든 앱과 서로 업데이트돼요. 키를 잃으면 같은 패키지로 업데이트할 수 없으니 다른 곳에도 보관해요.
 
@@ -1061,7 +1061,7 @@ def flash(device, action, image, folder, identity, group, confirm):
   --confirm "ERASE-USERDATA:$SERIAL"
 ```
 
-이미 이 프로젝트의 ROM이 설치된 기기를 새 빌드로 바꿀 때는 `update`를 써요. **`install_rom.py`는 버전이 바뀌는 `update`를 막지 않아요.** 22.2와 23.2는 서명 키가 달라서, userdata를 남긴 채 바꾸면 부팅하지 못해요. 그러니 `update` 전에 빌드의 버전과 기기에 설치된 버전이 같은지 직접 확인하세요.
+이미 이 프로젝트의 ROM이 설치된 기기를 새 빌드로 바꿀 때는 `update`를 써요. 22.2와 23.2는 서명 키가 달라서, userdata를 남긴 채 바꾸면 부팅하지 못해요. `install_rom.py`는 `install`·`update`가 끝나면 세션 폴더에 설치 기록 `installed.json`(`lineage`, `variant`, `build_id`)을 남기고, 다음 `update`에서 빌드의 버전이 이 기록과 다르면 기기에 쓰기 전에 멈춰요. `restore`는 기록을 지워요. **기록이 없으면(이 기능 전에 설치했거나 다른 세션으로 설치한 기기) 경고만 하고 진행하니**, 그때는 `update` 전에 빌드의 버전과 기기에 설치된 버전이 같은지 직접 확인하세요.
 
 ```sh
 grep '"lineage"' "$RELEASE/manifest.json"                  # 예: "lineage": "23.2"
@@ -1071,7 +1071,7 @@ adb -s "$SERIAL" reboot bootloader                         # 또는 어댑터를
   --confirm "KEEP-USERDATA:$SERIAL"
 ```
 
-ADB가 닫혀 있으면 기기의 설정 > 휴대전화 정보에서 LineageOS 버전을 봐요. 설치 도우미는 마지막으로 설치한 버전을 체크포인트(`installed_lineage`)에 기억해 두고, 다르면 `update`를 다시 고르게 해요. 기억이 없으면 경고만 하고 진행해요.
+ADB가 닫혀 있으면 기기의 설정 > 휴대전화 정보에서 LineageOS 버전을 봐요. 설치 도우미는 마지막으로 설치한 버전을 체크포인트(`installed_lineage`)에도 기억해 두고, 다르면 스크립트를 부르기 전에 `update`를 다시 고르게 해요.
 
 쓰기가 시작되면 멈추지 마세요. 설치 도우미도 기기에 쓰는 동안에는 멈춤 버튼을 막아요.
 

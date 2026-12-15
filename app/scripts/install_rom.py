@@ -26,6 +26,10 @@ SIZE_ONLY = {"emmc_user_full.bin"}
 # 해시 대조를 통과한 파일의 기록(세션 폴더, 점으로 시작해 백업 zip에는 들어가지 않는다). 크기·수정 시각·inode와
 # 기대 해시가 그대로면 다시 읽지 않는다. 내용이 바뀌면서 이 셋이 그대로인 경우(디스크 오류 등)는 잡지 못한다.
 VERIFIED = ".verified-sha256.json"
+# 마지막으로 이 기기에 쓴 빌드의 기록(세션 폴더). bootloader에서는 기기의 LineageOS 버전을 읽을 수 없어서,
+# install·update가 끝날 때 남기고 다음 update에서 버전을 비교한다. 22.2와 23.2는 플랫폼 서명 키가 달라
+# userdata를 남긴 채 바꾸면 부팅하지 못한다. restore는 순정으로 돌아가므로 기록을 지운다.
+INSTALLED = "installed.json"
 
 
 def stamp(path):
@@ -163,6 +167,28 @@ def read_manifest(folder):
     return m, variant
 
 
+def check_update(folder, lineage):
+    """update 전에 기록된 설치 버전과 이 빌드의 버전을 비교한다. 다르면 멈추고, 기록이 없으면 경고만 한다."""
+    try:
+        installed = json.loads((folder / INSTALLED).read_text(encoding="utf-8")).get("lineage")
+    except (OSError, ValueError):
+        installed = None
+    if installed is None:
+        print(t("install_rom.update.lineage_unknown", lineage=lineage), flush=True)
+        return
+    require(installed == lineage, t("install_rom.update.lineage_changed", installed=installed, lineage=lineage))
+
+
+def record_install(folder, action, manifest, variant):
+    """쓰기가 끝난 뒤 설치 기록을 남긴다(restore면 지운다). 시리얼·해시 같은 기기 정보는 넣지 않는다."""
+    record = folder / INSTALLED
+    if action == "restore":
+        record.unlink(missing_ok=True)
+        return
+    record.write_text(json.dumps({"lineage": REFERENCES[variant].lineage, "variant": variant,
+                                  "build_id": manifest.get("build_id")}, indent=2) + "\n", encoding="utf-8")
+
+
 def release_image(folder):
     m, _ = read_manifest(folder)
     image = folder / "system.img"
@@ -294,8 +320,14 @@ def main():
     device = Device(a.serial)
     device.bootloader(PRODUCT)
     identity, group = verify_backups(a.backups, a.serial)
-    image = a.backups / "stock-system_a.img" if a.action == "restore" else release_image(a.release or Path("out/npay"))
+    release = a.release or Path("out/npay")
+    manifest, variant = (None, None) if a.action == "restore" else read_manifest(release)
+    image = a.backups / "stock-system_a.img" if a.action == "restore" else release_image(release)
+    if a.action == "update":
+        check_update(a.backups, REFERENCES[variant].lineage)
     flash(device, a.action, image, a.backups, identity, group, a.confirm)
+    if a.action != "preflight":
+        record_install(a.backups, a.action, manifest, variant)
 
 
 if __name__ == "__main__":

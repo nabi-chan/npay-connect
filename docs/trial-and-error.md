@@ -2,9 +2,44 @@
 
 # 시행착오 기록
 
-2026-12-08~09에 Npay Connect 단말 한 대(`s1551_public_combo`, MT6768)를 macOS 호스트에서 언락하고, LineageOS 22.2 GSI에 리더 서비스를 얹은 ROM을 올리며 겪은 일을 주제별로 정리했어요. 지금도 유효한 사실과 결정, 다시 겪지 않으려는 실패만 남겼어요. 사용법은 [README](../README.md)에, 처음 쓰는 사람을 위한 설명은 [입문 안내](general-guides.md)에 있어요. 본문의 "howto N절", "hardware N절"은 참고 기기의 이전 기록이고, 2026-12-13에 저장소에서 지웠어요.
+2026-12-08~09에 Npay Connect 단말 한 대(`s1551_public_combo`, MT6768)를 macOS 호스트에서 언락하고, LineageOS 22.2 GSI에 리더 서비스를 얹은 ROM을 올리며 겪은 일에서 시작한 기록이에요. 그 뒤 2026-12-15까지의 일(두 번째 기기인 KICC 단말, Windows 호스트, LineageOS 23.2를 기본 버전으로 바꾼 일)도 주제별로 더했어요. 지금도 유효한 사실과 결정, 다시 겪지 않으려는 실패만 남겼어요. 날짜가 붙은 서술은 그 시점의 기록이고, 지금 동작과 다르면 바로 옆에 적어 뒀어요. 사용법은 [README](../README.md)에, 처음 쓰는 사람을 위한 설명은 [입문 안내](general-guides.md)에 있어요. 본문의 "howto N절", "hardware N절"은 참고 기기의 이전 기록이고, 2026-12-13에 저장소에서 지웠어요.
 
 시리얼, ME_ID, SOC_ID, eMMC CID, 기기의 네트워크 주소, 백업 해시는 저장소에 두지 않아요.
+
+## 목차
+
+- [USB 연결](#usb-연결): Preloader에서 fastboot로, bootloader 값, Android가 뜬 뒤의 USB-C와 ADB
+- [순정 백업](#순정-백업): fastboot로 읽을 수 없는 이유, 실제로 쓴 경로
+- [BROM 진입과 언락](#brom-진입과-언락): 시도 순서, 실행기, 언락 전 백업, 언락, crash가 BROM으로 가지 않는 경우
+- [이미지 제작](#이미지-제작): 조립 방법, Google 서비스판, 23.2 기본 버전, 더 새 보안 패치
+- [설치와 복구](#설치와-복구): 설치 스크립트의 단계, 부팅 검증을 뺀 이유, 2026-12-09 실기기 설치
+- [부팅 뒤 기본값](#부팅-뒤-기본값): USB 디버깅 기본값, 23.2의 root 부팅 스크립트, 배터리 표시, 홈 화면, 한국어 키보드
+- [카드 리더와 LED](#카드-리더와-led): 호출 경로, 계약, 실기기에서 고친 것, 순정 앱 대조, VAN별 펌웨어, LED와 부저
+- [설치 도우미](#설치-도우미): 창 조작과 임시 작업 폴더, Windows
+- [검증](#검증): 호스트 테스트, 실기기 관측
+- [확인하지 못한 것](#확인하지-못한-것)
+
+### 결정 한눈에 보기
+
+기록에 남은 결정을 날짜순으로 모았어요. 누가 왜 정했는지는 각 절에 있어요.
+
+| 날짜 | 결정 | 절 |
+| --- | --- | --- |
+| 언락 뒤 | 다시 잠그지 않고, LK(Orange State 경고)를 건드리지 않아요. | [언락 뒤에 정한 것](#언락-뒤에-정한-것) |
+| 날짜 기록 없음 | 2026-12 패치의 Android 15 베이스(20261207)는 만들어만 보고 설치하지 않아요. | [더 새 보안 패치 조사](#더-새-보안-패치-조사) |
+| 날짜 기록 없음 | 기본 키보드 설정에서 네 항목(`theme_style` 등)을 빼요. | [한국어 키보드](#한국어-키보드) |
+| 2026-12-13 | USB 디버깅을 빌드 옵션 `--adb`로 정하고 기본값을 `off`로 해요. | [USB 디버깅 기본값이 바뀐 과정](#usb-디버깅-기본값이-바뀐-과정) |
+| 2026-12-13 | 기기에 쓰기 전 경고 대화상자(기본 '아니요')로 확인해요. | [설치 스크립트의 단계](#설치-스크립트의-단계) |
+| 2026-12-13 | 창 버튼을 '다음'·'멈춤' 두 개로 줄이고 큰 파일을 OS 임시 폴더에 모아요. | [창 조작과 임시 작업 폴더](#창-조작과-임시-작업-폴더-2026-12-13) |
+| 2026-12-13 | 키보드 배열 목록을 빌드 옵션 `--keyboard-languages`로 정해요. | [한국어 키보드](#한국어-키보드) |
+| 2026-12-13 | 이미지 편집을 debugfs에서 순수 Python 편집기(`ext4img.py`)로 바꿔요. | [출발점과 조립 방법](#출발점과-조립-방법) |
+| 2026-12-14 | 배터리 아이콘 숨김 옵션(`--battery-icon`)을 없애요. | [배터리 표시](#배터리-표시) |
+| 2026-12-14 | KICC 기기의 홈 화면 배치와 키보드 설정(숫자 줄, 진동, 키 소리)을 기본값으로 해요. | [홈 화면 기본 배치](#홈-화면-기본-배치-2026-12-14), [한국어 키보드](#한국어-키보드) |
+| 2026-12-14 | 리더 소켓을 SDK를 쓰는 모든 앱에 열어요. | [호출 경로](#호출-경로) |
+| 2026-12-14 | 창의 기록을 `work/logs/`에도 남겨요. | [Windows에서 고친 것](#windows에서-고친-것-2026-12-14) |
+| 2026-12-14~15 | USB-C 스위치가 USB 디버깅을 따라가고, 빌드 옵션은 새 빌드의 처음 상태만 정해요. | [Android가 뜬 뒤](#android가-뜬-뒤) |
+| 2026-12-15 | LineageOS 23.2를 기본 버전으로, 22.2는 이전 버전으로 남겨요. | [23.2를 기본 버전으로](#232를-기본-버전으로-2026-12-15) |
+| 2026-12-15 | 설치 마지막의 ADB 부팅 검증을 없애요. | [부팅 검증을 뺀 이유](#부팅-검증을-뺀-이유-2026-12-15) |
 
 ## USB 연결
 
@@ -35,15 +70,16 @@
 순정 상태로는 LineageOS가 뜬 뒤 USB-C가 Mac에 열거되지 않아요. Preloader(`0e8d:2000`), BROM(`0e8d:0003`), bootloader fastboot(`0e8d:201c`), fastbootd에서는 열거돼요. 그래서 처음에는 부팅된 기기에 네트워크로만 ADB를 붙였어요.
 
 - **원인 (2026-12-14)**: 보드의 USB-C 앞에 하드웨어 스위치 `/sys/class/xcusb_class/usbsel_device`(`1:usb device 0:host mode`)가 있고, 순정 이미지는 이를 호스트 모드(`cur:0`)로 둬요. USB 디버깅을 켜면 소프트웨어는 다 준비돼 있었어요(`sys.usb.config=adb`, 가젯 UDC `musb-hdrc`, `sys.usb.ffs.ready=1`). 다만 컨트롤러가 `not attached`였어요. root로 `1`을 쓰자 바로 `configured`가 되고 Mac에 `0E8D:201C`로 USB ADB가 잡혔어요. 같은 클래스에 `hub_power_on`, `rj9_power_out`도 있고, 순정 `naverInit.sh`에는 부팅 뒤 이 스위치를 바꾸던 코드가 주석으로 남아 있어요.
-- **지금 (2026-12-15)**: USB-C 스위치는 USB 디버깅을 따라가요. init이 `sys.usb.config`가 바뀔 때마다 `npay-usb`(root, `npay_boot`)를 띄우고, USB 기능에 `adb`가 있으면 장치 모드(1), 없으면 순정과 같은 호스트 모드(0)로 둬요. 개발자 옵션에서 켜고 끄면 재부팅 없이 바뀌어요. 무선 5555는 늘 닫아요(`service.adb.tcp.port=0`, 이미 떠 있으면 adbd 재시작, `npay-adb`). 장치 모드 동안에는 USB-C에 꽂는 주변기기를 쓸 수 없어요. 7단계 부팅 검증은 fastboot와 같은 시리얼로 USB ADB에 붙어요.
+- **지금 (2026-12-15)**: USB-C 스위치는 USB 디버깅을 따라가요. init이 `sys.usb.config`가 바뀔 때마다 `npay-usb`(root, `npay_boot`)를 띄우고, USB 기능에 `adb`가 있으면 장치 모드(1), 없으면 순정과 같은 호스트 모드(0)로 둬요. 개발자 옵션에서 켜고 끄면 재부팅 없이 바뀌어요. 무선 5555는 늘 닫아요(`service.adb.tcp.port=0`, 이미 떠 있으면 adbd 재시작, `npay-adb`). 장치 모드 동안에는 USB-C에 꽂는 주변기기를 쓸 수 없어요. 이때 7단계 부팅 검증은 fastboot와 같은 시리얼로 USB ADB에 붙었어요(부팅 검증은 같은 날 없앴어요. [부팅 검증을 뺀 이유](#부팅-검증을-뺀-이유-2026-12-15)).
 - **실기기 확인 (2026-12-15, 23.2 GAPPS, ADB `always`, update)**: 부팅 뒤 `npay-usb`가 돌아 스위치가 `cur:1`, `sys.usb.config=adb`였고 부팅 스크립트 네 개가 모두 끝났어요. 사용자가 개발자 옵션에서 USB 디버깅을 끄자 약 1초 안에 Mac의 USB 장치 목록에서 단말이 사라졌고(호스트 모드), 다시 켜자 10초 안에 `Npay_connect`로 나타나 ADB가 붙었어요(장치 모드). 23.2는 `ro.adb.secure=1`이라 처음 연결할 때 단말에서 승인했어요.
-- **바뀐 과정 (2026-12-14~15)**: 처음에는 `npay-adb`가 ADB를 켜는 부팅에만 장치 모드로 두었어요. 그래서 `off` 빌드에서 USB 디버깅을 손으로 켜도 PC에 보이지 않았고 다음 부팅에 다시 꺼졌어요. 사용자가 '늘 장치 모드'를 검토했다가, USB-C 주변기기를 쓰지 못하게 되는 점 때문에 'USB 디버깅을 따라가기'로 정했어요. 같은 때 빌드 옵션은 새 빌드의 처음 상태만 정하고, 그 뒤 사용자가 바꾼 USB 디버깅은 재부팅해도 유지하기로 했어요.
+- **바뀐 과정 (2026-12-14~15)**: 처음에는 `npay-adb`가 ADB를 켜는 부팅에만 장치 모드로 두었어요. 그래서 `off` 빌드에서 USB 디버깅을 손으로 켜도 PC에 보이지 않았고 다음 부팅에 다시 꺼졌어요. 사용자가 '늘 장치 모드'를 검토했다가, USB-C 주변기기를 쓰지 못하게 되는 점 때문에 'USB 디버깅을 따라가기'로 정했어요. 같은 때 빌드 옵션은 새 빌드의 처음 상태만 정하고, 그 뒤 사용자가 바꾼 USB 디버깅은 재부팅해도 유지하기로 했어요([USB 디버깅 기본값이 바뀐 과정](#usb-디버깅-기본값이-바뀐-과정)).
 
-아래는 무선 ADB를 쓰던 때의 기록이에요.
+#### 무선 ADB를 쓰던 때의 기록
+
+USB-C 스위치를 찾기 전(2026-12-14 이전)의 기록이에요. 지금은 무선 5555를 늘 닫아요.
 
 - 순정 vendor의 `init.project.rc`가 userdebug 빌드에서 `service.adb.tcp.port`를 5555로 둬요. GSI는 userdebug이고 `ro.adb.secure=0`이라, USB 디버깅이 켜져 있으면 TCP 5555에서 승인 없이 연결돼요.
-- **같은 네트워크의 누구나 ADB 셸로 들어올 수 있어요.** 개발자 옵션의 "디버깅 시 루트 권한 사용"까지 켜져 있으면 root도 얻어요. 사용자는 처음에 이 상태를 그대로 두기로 했고, 2026-12-13에 개발자 옵션·USB 디버깅·디버깅 시 루트 권한 사용을 첫 부팅 기본값으로 켜기로 했다가(userdata마다 한 번) 같은 날 빌드 옵션 `--adb`로 바꾸고 기본값을 `first-boot`에서 `off`로 정했어요. 2026-12-15부터 `off`는 새 빌드의 첫 부팅에 한 번 끄고, `first-boot`는 새 빌드의 첫 부팅에 켜고 다음 부팅에 한 번 꺼요. 그 밖의 부팅은 사용자가 설정에서 바꾼 값을 그대로 둬요. `always`는 매 부팅 켜요. 디버깅 시 루트 권한 사용은 이 스크립트가 USB 디버깅을 켜거나 끄는 부팅에만 같은 값으로 맞춰요. 신뢰할 수 없는 네트워크에 연결할 때는 USB 디버깅을 꺼요.
-- 디버깅 시 루트 권한 사용 스위치는 LineageOS의 `adb_root` 서비스가 `/data/adbroot/enabled`(root 전용 0700 폴더)에 두고 서비스가 시작할 때 한 번 읽어요. 설정 앱이 부르는 `setEnabled`는 system UID만 부를 수 있어, 부팅 스크립트 `npay-adb`(처음에는 `npay-keyboard`)가 root로 이 파일을 `--adb` 값에 맞춰 쓰고 `adb_root`를 다시 시작해요. `adb root`는 이 값이 켜져 있고 빌드가 debuggable일 때만 adbd를 root로 다시 띄워요. LineageOS 22.2 소스(`packages/modules/adb`의 `root/adbroot_service.cpp`, `daemon/restart_service.cpp`)로 확인했고, 실기기에서는 아직 확인하지 않았어요.
+- **같은 네트워크의 누구나 ADB 셸로 들어올 수 있어요.** 개발자 옵션의 "디버깅 시 루트 권한 사용"까지 켜져 있으면 root도 얻어요. 사용자는 처음에 이 상태를 그대로 두기로 했어요. 그 뒤 기본값이 바뀐 과정은 [USB 디버깅 기본값이 바뀐 과정](#usb-디버깅-기본값이-바뀐-과정)에 있어요. 그때는 신뢰할 수 없는 네트워크에 연결할 때 USB 디버깅을 끄라고 안내했어요.
 - USB 디버깅을 끄면 5555가 닫히고 기기는 ping에만 응답해요. 다시 켜면 재부팅 없이 열려요. 한 번은 이것을 `adb root` 직후의 끊김으로 잘못 짐작했어요.
 - 무선 디버깅으로 붙은 경우 `adb root`로 adbd가 다시 뜨면 포트가 바뀌어요. `adb mdns services`의 `_adb-tls-connect` 항목에서 새 포트를 찾아요.
 - `adb reboot bootloader`로 bootloader에 들어가면 USB fastboot가 잡혀서 전원을 뽑지 않고 다시 플래시할 수 있어요.
@@ -202,7 +238,7 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 - **파일 넣기**: 순정 system_ext 파티션이 따로 마운트될 수 있어 구성 파일은 GSI의 `/system/bin`, `/system/etc`, `/system/framework`에 둬요. 넣은 파일은 매번 다시 꺼내 원본과 비교하고 모드·소유자·SELinux 라벨을 확인해요. 마지막에 `e2fsck -fn`을 통과해야 출력 디렉터리를 내요(Windows는 e2fsck가 없어 자체 검사만 해요).
 - **debugfs를 쓰던 때**: 마운트나 호스트 root가 필요 없도록 `debugfs`를 썼어요. 일부 debugfs 오류는 종료 코드 0을 돌려줘서 stderr도 검사했어요. debugfs에는 디렉터리를 만드는 명령만 있어, 빌드 스크립트의 `mkdir`가 만든 뒤 모드와 `security.selinux`를 넣고 다시 읽어 확인했어요.
 - **debugfs → 순수 Python 편집기 (2026-12-13)**: Windows에서 WSL 없이 빌드하려고 이미지 편집을 `app/scripts/ext4img.py`로 바꿨어요. Windows용 최신 debugfs가 없었어요(MSYS2에는 패키지가 없고 Cygwin 것은 2015년 1.42.12). 베이스 GSI의 ext4 기능(uninit_bg, 저널 없음, 선형 디렉터리, 아이노드 안 xattr)에 필요한 쓰기만 구현하고 나머지 기능은 거절해요. 실제 GAPPS 베이스로 debugfs 빌드와 대조해 넣은 파일 15개의 내용·권한·소유자·라벨이 같았고 `e2fsck -fn`이 통과했어요. 베이스 대비 바뀐 블록은 메타데이터·디스크립터와 넣은 파일·디렉터리 블록뿐이었어요. 아이노드 안 xattr 해시는 베이스와 debugfs처럼 0으로 둬요. 시각을 부모 디렉터리에서 물려받아 같은 입력이면 이미지 해시도 같아요(debugfs 때는 시각 때문에 달랐어요).
-- **정책 해시**: Android는 platform과 vendor 정책 조합의 해시로 부팅 때 쓸 정책을 정해요. 배포본에서 `plat_sepolicy.cil`과 `mapping/202404.cil`의 연결 해시가 `plat_sepolicy_and_mapping.sha256`과 일치하는지 확인하고, 새 CIL을 넣은 뒤 같은 방식으로 갱신해요. 해시가 바뀌므로 init은 부팅 때 정책을 다시 컴파일해요. [AOSP SELinux 빌드](https://source.android.com/docs/security/features/selinux/build)
+- **정책 해시**: Android는 platform과 vendor 정책 조합의 해시로 부팅 때 쓸 정책을 정해요. 배포본에서 `plat_sepolicy.cil`과 `mapping/202404.cil`(23.2는 `mapping/202504.cil`)의 연결 해시가 `plat_sepolicy_and_mapping.sha256`과 일치하는지 확인하고, 새 CIL을 넣은 뒤 같은 방식으로 갱신해요. 해시가 바뀌므로 init은 부팅 때 정책을 다시 컴파일해요. [AOSP SELinux 빌드](https://source.android.com/docs/security/features/selinux/build)
 - **도구**: SDK JAR는 Kotlin 2.1.21로 API 35의 android.jar를 대상으로 컴파일하고, 서비스는 NDK r27c로 arm64 PIE로 빌드해요. Build Tools 35.0.0의 D8은 Kotlin 2.1 메타데이터와 API 35에 경고를 내서 DEX 변환에 36.1.0을 써요. [Kotlin 도구 호환성](https://developer.android.com/build/kotlin-support)
 
 호스트 secilc(`archived/selinux-check/`에 보관)로 neverallow까지 켠 독립 검사를 하면, 원본 GSI와 커스텀 GSI 양쪽에서 원본의 같은 `network_stack → fs_bpf` allow와 `bpfloader.te:37`의 충돌이 보고돼요. 임시 사본에서 그 한 줄을 빼면 reader 규칙과 LED 경로를 포함한 전체 검사가 통과했어요. 배포 이미지에는 원본 allow가 그대로 들어 있어요. 실기기에서는 순정 vendor 정책과 합쳐 컴파일되어 enforcing으로 부팅했어요.
@@ -229,7 +265,7 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 
 아카이브와 원본 이미지의 해시는 직접 계산했고 릴리스가 연결한 SourceForge 경로에서 다시 받은 아카이브와 일치했어요. 전체 이미지 해시는 빌드할 때마다 달라지므로 함께 나온 manifest와 대조해요.
 
-베이스 원본은 임시 작업 폴더의 `downloads/gsi/`에 `.7z`로 둬요. 빌드할 때 같은 폴더에 풀어(3.3GB) `--base`로 넘기고, 빌드가 끝나면 푼 이미지를 지워요. 베이스 이미지의 크기는 바꾸지 않으므로 넣는 파일은 남은 공간에 들어가야 해요. 키보드까지 넣은 지금 남은 것은 블록 2,176개(약 8.5MB)와 inode 71개예요. 더 큰 것을 넣으려면 이미지를 키우는 단계가 필요해요.
+베이스 원본은 임시 작업 폴더의 `downloads/gsi/`에 `.7z`로 둬요. 빌드할 때 같은 폴더에 풀어(3.3GB) `--base`로 넘기고, 빌드가 끝나면 푼 이미지를 지워요. 베이스 이미지의 크기는 바꾸지 않으므로 넣는 파일은 남은 공간에 들어가야 해요. 22.2 GAPPS 베이스에 키보드까지 넣었을 때 남은 것은 블록 2,176개(약 8.5MB)와 inode 71개였어요. 23.2 베이스의 남은 공간은 이 문서에 기록하지 않았어요. 더 큰 것을 넣으려면 이미지를 키우는 단계가 필요해요.
 
 리더 수정 전에 만든 VANILLA판(`out/npay`)과 그 베이스 `.7z`는 2026-12-09에 지웠어요. 다시 만들려면 릴리스에서 VANILLA 아카이브를 받아야 해요. 기기에 설치된 GAPPS판 빌드(`out/npay-gapps`)와 베이스 `.7z`도 2026-12-13에 지웠어요. 지우기 전에 같은 입력으로 두 번 다시 빌드해, 넣은 파일의 해시와 이미지 크기가 위 표의 빌드와 같은 것을 확인했어요. 표의 `system.img` 해시는 기록으로만 남아요.
 
@@ -297,28 +333,37 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 
 vbmeta 단계의 실패는 오탐이었어요. platform-tools 37.0.3의 fastboot는 vbmeta를 쓰기 전에 `fetch super`를 보내 보고, 이 bootloader는 `unknown command`로 답해요. fastboot는 `Failed to fetch first 1048576 bytes of super partition`을 출력한 뒤 정상적으로 기록을 이어 가는데, 스크립트의 실패 판정이 대소문자를 가리지 않는 `FAILED` 검사라 이 줄에 걸렸어요. 판정 전에 이 줄만 제외하도록 고치고 실제 출력으로 회귀 테스트를 넣었어요.
 
-그 뒤로는 모두 `update`로 올렸어요. 리더 수정, 기본값, 키보드, 배터리 표시 변경을 담은 빌드를 차례로 올렸고 매번 부팅했으며 userdata의 설정이 남아 있었어요. 고친 스크립트로 `install`을 처음부터 다시 돌려 보지는 않았어요.
+그 뒤로는 모두 `update`로 올렸어요. 리더 수정, 기본값, 키보드, 배터리 표시 변경을 담은 빌드를 차례로 올렸고 매번 부팅했으며 userdata의 설정이 남아 있었어요. 이때(22.2)는 고친 스크립트로 `install`을 처음부터 다시 돌려 보지 않았어요. 2026-12-14에 23.2 GAPPS를 Mac에서 `install`로 올렸어요([실기기 1차](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14)).
 
 ## 부팅 뒤 기본값
 
-`build_rom.py`가 `templates/boot/npay-defaults.j2`와 `templates/boot/npay-keyboard.j2`에 빌드 옵션 값을 채워 `/system/bin/npay-defaults`, `/system/bin/npay-keyboard`로 넣어요. init은 `sys.boot_completed=1`에서 `npay-keyboard`(root, `npay_boot` 도메인)를 끝까지 돌린 뒤 `npay-defaults`(shell 도메인)를 시작해요. 처음에는 별도 도메인 없이 정책에 있던 init→shell, init→su 전환을 썼어요. 23.2에서 `su`가 막혀 2026-12-14부터 root 스크립트는 전용 `npay_boot` 도메인으로 돌아요(아래 '23.2에서 root 부팅 스크립트가 막힌 일'). 한 번만 적용하는 값은 적용 뒤 `settings`의 `global npay_defaults`에 옵션 묶음(`screen=… keyboard=…`)을 남겨요. 그래서 같은 옵션의 빌드를 다시 올려도 사용자가 나중에 바꾼 값을 덮어쓰지 않고, 옵션이 다른 빌드를 올리거나 초기화하면 다시 적용해요.
+`build_rom.py`가 `templates/boot/`의 템플릿(`npay-adb.j2`, `npay-usb.j2`, `npay-keyboard.j2`, `npay-defaults.j2`)에 빌드 옵션 값을 채워 `/system/bin/`에 넣어요. 지금 순서는 `templates/boot/npay-defaults.rc`에 있어요. `sys.boot_completed=1`에서 `npay-adb`(root)가 돌고, 그것이 끝나면 `npay-keyboard`(root), 그다음 `npay-defaults`(shell 도메인)가 `init.svc.<앞 서비스>=stopped` 트리거로 이어져요. `npay-usb`(root)는 `sys.usb.config`가 바뀔 때마다 따로 돌아요. root 스크립트는 전용 `npay_boot` 도메인으로 돌아요. 처음에는 별도 도메인 없이 정책에 있던 init→shell, init→su 전환을 썼고 `npay-keyboard`를 `exec_start`로 끝까지 기다렸는데, 23.2에서 `su`가 막혀 2026-12-14에 지금 구성으로 바꿨어요([23.2에서 root 부팅 스크립트가 막힌 일](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14)). 한 번만 적용하는 값은 적용 뒤 `settings`의 `global npay_defaults`에 옵션 묶음(`screen=… keyboard=…`)을 남겨요. 그래서 같은 옵션의 빌드를 다시 올려도 사용자가 나중에 바꾼 값을 덮어쓰지 않고, 옵션이 다른 빌드를 올리거나 초기화하면 다시 적용해요.
 
 | 값 | 빌드 옵션 (기본값) | 적용 시점 |
 | --- | --- | --- |
 | 배터리 표시 100%, 충전 중 아님 | 없음 | 매 부팅 |
 | 화면 꺼짐 시간 (`screen_off_timeout`) | `--screen-timeout` (`never`, 2147483647ms) | 옵션 묶음이 바뀐 첫 부팅 |
 | HeliBoard를 기본 키보드로, AOSP 키보드 끔, 배열 | `--keyboard-languages` (`ko,en-US`) | 옵션 묶음이 바뀐 첫 부팅 |
-| USB 디버깅 (`adb_enabled`, 켤 때 `development_settings_enabled`도), 디버깅 시 루트 권한 사용 (`/data/adbroot/enabled`) | `--adb` (`off`) | 매 부팅. `first-boot`는 빌드 id(`npay_adb_build`)가 바뀐 첫 부팅에만 켜요 |
+| USB 디버깅 (`adb_enabled`, 켤 때 `development_settings_enabled`도), 디버깅 시 루트 권한 사용 (`/data/adbroot/enabled`) | `--adb` (`off`) | 빌드 id(`npay_adb_build`)가 바뀐 첫 부팅(`off`는 끄고 `first-boot`는 켜요). `first-boot`는 그다음 부팅에 한 번 꺼요. `always`만 매 부팅 켜요([아래](#usb-디버깅-기본값이-바뀐-과정)) |
 
-`--screen-timeout default`는 지금 값이 이 스크립트가 넣을 수 있는 값일 때만 60000(Android 기본)으로 되돌려요. 빌드 옵션이 생기기 전에는 위 값이 고정이었고 userdata마다 한 번 적용한 뒤 `npay_defaults=1`을 남겼어요. 빌드 옵션의 기기 동작은 가짜 `settings`로 돌린 호스트 테스트로만 확인했어요.
+`--screen-timeout default`는 지금 값이 이 스크립트가 넣을 수 있는 값일 때만 60000(Android 기본)으로 되돌려요. 빌드 옵션이 생기기 전에는 위 값이 고정이었고 userdata마다 한 번 적용한 뒤 `npay_defaults=1`을 남겼어요. 빌드 옵션의 기기 동작은 2026-12-13 기준으로 가짜 `settings`로 돌린 호스트 테스트로만 확인했어요. 그 뒤 23.2 실기기에서 ADB `always`, 화면 꺼짐 안 함, HeliBoard 기본 키보드를 봤어요([실기기 2차](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14)).
+
+표에 없는 빌드 옵션(`--setup`, `--hw-test`, `--system-language` 등)도 같은 부팅 스크립트가 적용해요. 이 문서에는 그 옵션의 시행착오 기록이 없고, 동작은 [작동 원리](how-it-works.md)에 있어요.
+
+### USB 디버깅 기본값이 바뀐 과정
+
+- **처음**: 무선 5555가 승인 없이 열려 있던 상태를 사용자가 그대로 두기로 했어요([무선 ADB를 쓰던 때의 기록](#무선-adb를-쓰던-때의-기록)).
+- **2026-12-13**: 개발자 옵션·USB 디버깅·디버깅 시 루트 권한 사용을 첫 부팅 기본값으로 켜기로 했다가(userdata마다 한 번), 같은 날 빌드 옵션 `--adb`로 바꾸고 기본값을 `first-boot`에서 `off`로 정했어요.
+- **2026-12-15부터**: `off`는 새 빌드의 첫 부팅에 한 번 끄고, `first-boot`는 새 빌드의 첫 부팅에 켜고 다음 부팅에 한 번 꺼요. 그 밖의 부팅은 사용자가 설정에서 바꾼 값을 그대로 둬요. `always`는 매 부팅 켜요(`templates/boot/_adb_on.j2`). 디버깅 시 루트 권한 사용은 이 스크립트가 USB 디버깅을 켜거나 끄는 부팅에만 같은 값으로 맞춰요.
+- **디버깅 시 루트 권한 사용**: 이 스위치는 LineageOS의 `adb_root` 서비스가 `/data/adbroot/enabled`(root 전용 0700 폴더)에 두고 서비스가 시작할 때 한 번 읽어요. 설정 앱이 부르는 `setEnabled`는 system UID만 부를 수 있어, 부팅 스크립트 `npay-adb`(처음에는 `npay-keyboard`)가 root로 이 파일을 `--adb` 값에 맞춰 쓰고 `adb_root`를 다시 시작해요. `adb root`는 이 값이 켜져 있고 빌드가 debuggable일 때만 adbd를 root로 다시 띄워요. LineageOS 22.2 소스(`packages/modules/adb`의 `root/adbroot_service.cpp`, `daemon/restart_service.cpp`)로 확인했고, 실기기에서는 아직 확인하지 않았어요. 23.2는 `ro.debuggable=0`이라 `adb root`가 안 돼요([23.2에서 root 부팅 스크립트가 막힌 일](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14)).
 
 ### 23.2에서 root 부팅 스크립트가 막힌 일 (2026-12-14)
 
 - **증상**: 23.2 GAPPS(ADB 항상 켜기) 설치 뒤 USB 디버깅은 켜져 있었지만 Windows·Mac 모두 USB 장치 목록이 비어 있었어요. HeliBoard는 기본 키보드가 됐지만 한국어 배열만 있었어요. 런처 배치(시스템 APK 리소스)는 적용됐어요.
 - **원인**: shell 도메인의 `npay-defaults`는 돌았고, root로 도는 `npay-adb`(USB-C 스위치)와 `npay-keyboard`(HeliBoard 설정)만 실패했어요. 23.2 이미지(`LineageOS-23.2-20260524-GAPPS-EXT4-GSI`)의 정책을 읽어 보니 `su`에는 AOSP userdebug의 `dontaudit su …` 247줄은 남았지만 `typepermissive`가 정책 전체에 하나도 없고, `allow su …`는 29줄(su_exec 실행, dumpstate·perfetto 등으로 전환)뿐이었어요. `su`로 띄운 스크립트는 sysfs 쓰기, 앱 데이터 쓰기, 속성 설정이 모두 거부되고, dontaudit라 거부 기록도 남지 않아요. `/system/bin/sh`(`shell_exec`)로 들어가는 entrypoint도 허용돼 있지 않았어요. 22.2는 `su`가 permissive라 같은 스크립트가 돌았어요.
 - **함께 확인한 값**: `ro.build.type=userdebug`, `ro.debuggable=0`, `ro.adb.secure=1`. 23.2에서는 `adb root`가 안 되고 처음 연결할 때 단말에서 USB 디버깅을 승인해야 해요. 배포처 릴리스 노트(2026-04-26 "Device props now match Google GSI")에 맞춘 값으로 보여요.
-- **1단계 (지금)**: 우리 정책에 전용 `npay_boot` 도메인(`templates/boot/npay-boot.cil`)을 두고 두 root 서비스를 `seclabel u:r:npay_boot:s0`로 띄워요. init→npay_boot 전환과 `shell_exec` entrypoint만 허용하고 도메인은 permissive로 둬서, 22.2·23.2 모두 예전처럼 동작하고 모든 접근이 `permissive=1`로 기록돼요. `su`는 넓히지 않았어요.
-- **검증**: SELinux 3.12의 secilc를 macOS에서 빌드해(`temp.local/secilc-build`, 소스 SHA-256은 GitHub 릴리스 값과 대조) 23.2의 `plat_sepolicy.cil` + `mapping/202504.cil`에 리더 규칙과 이 규칙을 붙여 init과 같은 옵션(`-m -M true -G -N`)으로 컴파일했어요. 원본, 리더 규칙만, 둘 다 붙인 정책이 모두 통과했고, 없는 타입을 넣은 정책은 실패하는 것도 확인했어요. vendor 정책은 단말에만 있어 넣지 못했어요. 22.2 이미지는 이 컴퓨터에 없어 컴파일하지 못했어요. 실기기에서는 아직 확인하지 않았어요.
+- **1단계 (2026-12-15에도 이 상태)**: 우리 정책에 전용 `npay_boot` 도메인(`templates/boot/npay-boot.cil`)을 두고 두 root 서비스를 `seclabel u:r:npay_boot:s0`로 띄워요. init→npay_boot 전환과 `shell_exec` entrypoint만 허용하고 도메인은 permissive로 둬서, 22.2·23.2 모두 예전처럼 동작하고 모든 접근이 `permissive=1`로 기록돼요. `su`는 넓히지 않았어요.
+- **검증**: SELinux 3.12의 secilc를 macOS에서 빌드해(`temp.local/secilc-build`, 소스 SHA-256은 GitHub 릴리스 값과 대조) 23.2의 `plat_sepolicy.cil` + `mapping/202504.cil`에 리더 규칙과 이 규칙을 붙여 init과 같은 옵션(`-m -M true -G -N`)으로 컴파일했어요. 원본, 리더 규칙만, 둘 다 붙인 정책이 모두 통과했고, 없는 타입을 넣은 정책은 실패하는 것도 확인했어요. vendor 정책은 단말에만 있어 넣지 못했어요. 22.2 이미지는 이 컴퓨터에 없어 컴파일하지 못했어요. 이 검증 시점에는 실기기에서 확인하지 않았어요(아래 실기기 1·2차).
 - **실기기 1차 (2026-12-14, Mac에서 install)**: `npay_boot`로 USB-C 스위치는 `cur:1`이 됐지만 USB는 여전히 안 잡혔어요. `npay-keyboard`의 `am force-stop helium314.keyboard`(`cmd activity force-stop`)가 5분 넘게 돌아오지 않았고, init이 `exec_start`로 그 스크립트를 기다리느라 `sys.usb.config`를 적용하지 못했어요(`sys.usb.config=none`, adbd `timed out while waiting for FUNCTIONFS_BIND` 반복). `npay-defaults`도 시작되지 않았어요. 멈춘 호출이 무엇을 기다렸는지는 root가 없어 확인하지 못했어요. 이때 `adb root`를 시도했다가 adbd를 다시 띄울 init이 막혀 있어 ADB를 잃었어요.
 - **고친 것**: 세 스크립트를 `exec_start` 대신 `start`로 띄우고 `init.svc.<앞 서비스>=stopped` 트리거로 순서를 지켜요. `am force-stop`은 `timeout 30`으로 감싸요.
 - **실기기 2차 (같은 날, update)**: 재부팅 48초 만에 USB ADB가 잡혔어요(`sys.usb.state=adb`, `service.adb.tcp.port=0`). 세 스크립트가 모두 끝났고 HeliBoard 기본 키보드, 화면 꺼짐 안 함, 옵션 묶음 표시, 점검 앱 설치를 확인했어요. `force-stop`은 이번에는 init이 막히지 않은 채 돌았고 30초 안에 스크립트가 끝났어요. 두 부팅의 `npay_boot` 거부 기록 18종류(USB 스위치 쓰기, 속성 설정, `settings`·`activity` 서비스 조회, 앱 데이터 폴더 쓰기, `dac_override` 등)를 모았어요.
@@ -343,7 +388,7 @@ cmd battery set -f present 1
 
 ### 홈 화면 기본 배치 (2026-12-14)
 
-KICC 기기에서 사용자가 맞춘 홈 화면(5×5, 맨 위 시계 위젯 5×2, 독에 전화·메시지·주소록·Play 스토어·카메라)을 기본값으로 정했어요. 런처 DB(`/data/data/com.android.launcher3/databases/launcher.db`의 `favorites`)에서 읽어 `templates/launcher/res/xml/partner_default_layout.xml`로 옮겼어요. Trebuchet APK에 `PARTNER_CUSTOMIZATION`과 `partner_default_layout` 문자열이 있는 것을 확인하고, Launcher3의 파트너 맞춤 설정으로 넣어요. DB 파일을 직접 복사하는 방식은 런처가 첫 실행에 기본 DB를 먼저 만들어 시점이 어긋나기 쉬워서 쓰지 않았어요. 실기기에서 이 APK로 배치가 깔리는지는 아직 확인하지 않았어요.
+KICC 기기에서 사용자가 맞춘 홈 화면(5×5, 맨 위 시계 위젯 5×2, 독에 전화·메시지·주소록·Play 스토어·카메라)을 기본값으로 정했어요. 런처 DB(`/data/data/com.android.launcher3/databases/launcher.db`의 `favorites`)에서 읽어 `templates/launcher/res/xml/partner_default_layout.xml`로 옮겼어요. Trebuchet APK에 `PARTNER_CUSTOMIZATION`과 `partner_default_layout` 문자열이 있는 것을 확인하고, Launcher3의 파트너 맞춤 설정으로 넣어요. DB 파일을 직접 복사하는 방식은 런처가 첫 실행에 기본 DB를 먼저 만들어 시점이 어긋나기 쉬워서 쓰지 않았어요. 이 절을 쓸 때는 실기기에서 배치가 깔리는지 확인하지 않았어요. 같은 날 23.2 GAPPS 설치 기록에 '런처 배치(시스템 APK 리소스)는 적용됐어요'가 있어요([23.2에서 root 부팅 스크립트가 막힌 일](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14)).
 
 ### 한국어 키보드
 
@@ -351,8 +396,8 @@ KICC 기기에서 사용자가 맞춘 홈 화면(5×5, 맨 위 시계 위젯 5×
 
 - **앱**: `build_rom.py --ime-apk`가 APK를 `/system/app/HeliBoard/HeliBoard.apk`에 넣어요. 이 APK는 네이티브 라이브러리를 압축해 담고 `extractNativeLibs`를 켜 둬요. 시스템 앱은 설치 과정이 없어 라이브러리가 풀리지 않으므로, 빌드 스크립트가 `lib/arm64-v8a/*.so`를 꺼내 APK 옆 `lib/arm64/`에 둬요.
 - **설정 파일**: HeliBoard는 설정을 기기 보호 저장소의 `/data/user_de/0/helium314.keyboard/shared_prefs/helium314.keyboard_preferences.xml`에 둬요. 사용자가 맞춘 파일에서 키 경계(`theme_key_borders=true`), 도구모음 숨김(`toolbar_mode=SUGGESTION_STRIP`), 영어·한국어 배열(`enabled_subtypes`의 `en-US`와 `ko`)을 지금의 `templates/keyboard/keyboard-preferences.xml.j2`로 가져왔어요. 기기에서 읽은 파일에 있던 `theme_style`, `accent_shifted_icon`, `remove_redundant_popups`, `show_dpad_key`는 사용자가 뺐어요. 파일에 개인 정보는 없어요. 2026-12-13부터 배열 목록은 빌드 옵션 `--keyboard-languages`(HeliBoard 4.2가 지원하는 107개 언어, 첫 번째가 처음 배열)로 정해요. 2026-12-14에 KICC 기기에서 사용자가 켠 숫자 줄과 힌트(`show_number_row`, `show_number_row_hints`), 키 진동(`vibrate_on`, `vibrate_in_dnd_mode`)도 기본값에 넣었어요. 같은 날 사용자 요청으로 키 소리(`sound_on`, HeliBoard 4.2 `Settings.PREF_SOUND_ON`, 기본값 꺼짐)도 켰어요. 소리 크기(`keypress_sound_volume`)는 기본값(시스템 크기)을 그대로 둬요.
-- **넣는 방법**: 다른 앱의 데이터 폴더는 root만 쓸 수 있어서 `npay-keyboard`(`templates/boot/npay-keyboard.j2`)를 init이 root로 실행해요. 처음에는 `seclabel u:r:su:s0`로 돌렸어요(22.2 userdebug 정책의 `su`는 permissive). 지금은 전용 `npay_boot` 도메인이에요. 스크립트는 파일을 복사한 뒤 소유자와 SELinux 라벨(앱마다 다른 MLS 범주 포함)을 데이터 폴더에서 읽어 맞춰요. user 빌드 베이스에는 `su` 도메인이 없어 이 단계가 동작하지 않아요.
-- **순서**: `npay-keyboard`가 끝난 뒤 `npay-defaults`가 돌아요(처음에는 `exec_start`, 지금은 `init.svc.npay-keyboard=stopped` 트리거). 뒤쪽이 `ime enable`·`ime set`으로 HeliBoard를 기본으로 정하고 `ime disable`로 AOSP 키보드를 끈 다음 표시를 남겨요. 두 스크립트 모두 표시가 지금 옵션 묶음과 같으면 키보드 설정을 건드리지 않아요.
+- **넣는 방법**: 다른 앱의 데이터 폴더는 root만 쓸 수 있어서 `npay-keyboard`(`templates/boot/npay-keyboard.j2`)를 init이 root로 실행해요. 처음에는 `seclabel u:r:su:s0`로 돌렸어요(22.2 userdebug 정책의 `su`는 permissive). 그래서 `su` 도메인이 없는 user 빌드 베이스에서는 이 단계가 동작하지 않았어요. 지금은 전용 `npay_boot` 도메인이에요([부팅 뒤 기본값](#부팅-뒤-기본값)). 스크립트는 파일을 복사한 뒤 소유자와 SELinux 라벨(앱마다 다른 MLS 범주 포함)을 데이터 폴더에서 읽어 맞춰요.
+- **순서**: `npay-keyboard`가 끝난 뒤 `npay-defaults`가 돌아요([부팅 뒤 기본값](#부팅-뒤-기본값)의 순서). 뒤쪽이 `ime enable`·`ime set`으로 HeliBoard를 기본으로 정하고 `ime disable`로 AOSP 키보드를 끈 다음 표시를 남겨요. 두 스크립트 모두 표시가 지금 옵션 묶음과 같으면 키보드 설정을 건드리지 않아요.
 - **AOSP 키보드**: 앱을 지우지 않고 켜진 키보드 목록에서만 뺐어요. 설정의 화면 키보드 목록에서 다시 켤 수 있어요.
 
 검증은 초기화 뒤 첫 부팅과 같은 조건을 만들어서 했어요. `adb uninstall`로 올려 둔 앱과 데이터를 지우고 `npay_defaults` 표시를 지운 뒤 `update`로 새 빌드를 올렸어요. 부팅 뒤 패키지 경로, 기본 키보드, 켜진 키보드 목록, 설정 파일의 소유자·라벨·내용을 확인했어요. 이 검증은 네 항목을 빼기 전 파일이 든 빌드로 했어요. 그 뒤 뺀 파일을 담은 빌드에서는 `/system`의 파일이 저장소의 것과 같은지만 확인했고 표시가 이미 있어 기기의 키보드 설정은 다시 쓰이지 않았어요.
@@ -452,6 +497,11 @@ MSR 파랑(밝기 96)과 IC 초록(밝기 96)을 켰을 때 실제로 불이 들
 - Windows에서 `c++`가 없으면 2단계의 C++ 테스트를 건너뛰고 1단계는 설치 방법만 안내했어요. 이제 1단계가 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261202(UCRT, x86_64)를 `app/toolchain.lock`에 고정한 URL·SHA-256으로 임시 작업 폴더의 `toolchain/`에 받아요. 다른 도구와 같은 방식이고 관리자 권한이 필요 없어요.
 - Visual Studio Build Tools는 고르지 않았어요. 설치가 수 GB이고 관리자 권한이 필요하며, 고정 파일 하나로 받을 수 없어요. LLVM 공식 Windows 설치본의 clang은 링크할 때 MSVC 헤더·라이브러리가 따로 필요해요.
 - llvm-mingw에는 `c++.exe`와 ASan·UBSan 런타임이 들어 있어 macOS·Linux와 같은 명령(`-fsanitize=address,undefined -Werror`)을 그대로 써요. macOS용 llvm-mingw 20261202로 `tests/protocol_test.cpp`를 x86_64 Windows 대상으로 경고 없이 빌드했고, 실행 파일이 `libclang_rt.asan_dynamic-x86_64.dll`, `libc++.dll`, `libunwind.dll`을 쓰는 것을 확인했어요. 세 DLL은 llvm-mingw의 `bin/`에 있고 그 폴더를 PATH 앞에 둬요. 실제 Windows에서 1단계가 llvm-mingw를 받고, 2단계의 C++ 프로토콜 테스트(ASan·UBSan)와 Kotlin SDK 테스트가 통과하는 것을 확인했어요(2026-12-14).
+
+### Windows에서 고친 것 (2026-12-14)
+
+실제 Windows 호스트에서 단계를 진행하며 나온 문제를 순서대로 적었어요. 이 날 실제 Windows에서 확인한 범위는 1~2단계, WinUSB 드라이버 설치, 3단계 probe, 23.2 GAPPS ROM 빌드예요.
+
 - 같은 날 Windows 보고 두 건을 고쳤어요. ① cmdline-tools를 풀다 `listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar` 경로가 261자가 되어 MAX_PATH(260자)에 걸렸어요(풀 때만 붙는 `.tmp-<버전>-<PID>\cmdline-tools\`가 34자). 이제 Windows는 zip을 확장 경로(`\\?\`)로 풀고, 경로 탈출 검사는 원래 경로로 해요. ② `winusb.ps1`에서 `Get-FileHash`를 찾지 못했어요. 원인은 확인하지 못했고, 해시를 .NET `SHA256`으로 계산하게 바꿨어요. ①은 실제 Windows에서 cmdline-tools와 Android SDK 설치가 끝나는 것까지 확인했어요(2026-12-14). ②도 실제 Windows에서 WinUSB 드라이버 설치가 끝나는 것까지 확인했어요.
 - Windows 호스트 테스트에서 `make_zip`이 SHA256SUMS와 다른 파일을 찾았을 때 zip을 연 채로 지우려다 `PermissionError`로 끝나는 것을 찾았어요(Windows는 열린 파일을 지울 수 없어요). 이제 zip을 닫은 뒤 지우고 `ValueError`로 멈춰요. 같은 테스트에서 3.4GB·31GB 빈 파일을 `truncate`로 만들던 테스트는 Windows에서 실제로 0을 써서 느리거나 디스크를 채울 수 있어, 크기만 있는 가짜 경로와 NTFS 희소 파일로 바꿨어요. 고친 뒤 실제 Windows에서 Python 호스트 테스트가 실패 없이 끝났어요(2026-12-14, e2fsprogs·sh 전용 21개는 건너뜀).
 - Windows에서 3단계 probe가 mtkclient에 들어가기 전에 `usb.core.NoBackendError: No backend available`로 끝났어요. 남은 0E8D 장치를 기다리는 `brom_unlock.py`의 `usb.core.find`가 백엔드를 지정하지 않아서예요. Windows에는 시스템 libusb가 없고 mtkclient는 자기 패키지의 `Windows/libusb-1.0.dll`을 직접 지정해요. 이제 `enter_fastboot.libusb_backend()`로 같은 DLL을 써요. 로그 첫 줄의 `fuse library not installed`는 FUSE 경로를 일부러 끈 것이라 문제가 아니에요. 고친 뒤 실제 Windows에서 probe가 통과했어요(2026-12-14).
@@ -490,7 +540,7 @@ PySide6가 있는 macOS arm64 환경에서 `unittest discover`로 Python 테스�
 
 ### 실기기 관측 (2026-12-09)
 
-기기에 설치된 마지막 빌드까지의 결과예요.
+22.2 GAPPS로 기기에 설치한 마지막 빌드까지의 결과예요. `verify-boot`는 이때의 설치 스크립트에 있던 동작이고 2026-12-15에 없앴어요. 23.2에서 본 것은 [Android가 뜬 뒤](#android가-뜬-뒤)와 [23.2에서 root 부팅 스크립트가 막힌 일](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14)에 있어요.
 
 | 항목 | 결과 |
 | --- | --- |
@@ -519,18 +569,18 @@ PySide6가 있는 macOS arm64 환경에서 `unittest discover`로 Python 테스�
 
 - 실제 초기화(userdata 포맷) 뒤 첫 부팅에서 기본값과 키보드 설정이 들어가는지. 표시를 지우고 재설치하는 방식으로만 확인했어요.
 - 한글이 실제로 입력되는지, 화면에서 충전 표시가 사라졌는지. 사용자가 화면에서 확인해야 해요.
-- 빌드 옵션(화면 꺼짐 시간, 키보드 언어, ADB)의 기기 동작. `first-boot`가 다음 부팅에서 ADB를 닫는 것도 호스트 테스트로만 확인했어요.
-- `ext4img.py`로 만든 이미지를 기기에 설치해 부팅하는 것.
+- 빌드 옵션(화면 꺼짐 시간, 키보드 언어, ADB)의 기기 동작 전체. 23.2에서 ADB `always`, 화면 꺼짐 안 함, HeliBoard 기본 키보드만 봤어요. `first-boot`가 다음 부팅에서 ADB를 닫는 것은 호스트 테스트로만 확인했어요.
+- `ext4img.py`로 만든 이미지를 기기에 설치해 부팅하는 것(2026-12-13 기준). 2026-12-13 뒤의 빌드는 이 편집기로만 만들므로, 2026-12-14~15의 23.2 실기기 설치가 이 경로를 거쳤어요.
 - 전원이 연결되지 않았다고 보고하는 것이 백그라운드 작업에 주는 실제 영향.
 - Google 계정 로그인, 스토어 다운로드, Play Protect 인증 상태.
 - 더 새 베이스(20261207)가 이 기기의 vendor 정책과 합쳐 컴파일되는지, 부팅하는지.
 
 **설치·언락 도구**
 
-- 고친 `install_rom.py`로 `install`을 처음부터 다시 돌리는 것. `restore`를 실기기에서 실행한 기록도 없어요.
+- `restore`를 실기기에서 실행한 기록이 없어요. 고친 `install_rom.py`의 `install`은 2026-12-14에 23.2로 돌렸어요([2026-12-09 실기기 설치](#2026-12-09-실기기-설치)).
 - `brom_unlock.py`의 `backup`과 `unlock`을 옮긴 뒤 실기기에서 실행하는 것.
 - 지금의 실행기와 설치 도우미(창·CLI)로 기기 단계(언락·설치)를 실기기에서 돌리는 것.
-- Windows 호스트. 실행기, WinUSB 드라이버, Preloader USB 경로를 한 번도 실행하지 못했어요.
+- Windows 호스트에서 백업·언락·설치처럼 기기에 쓰는 단계. 2026-12-13까지는 Windows에서 아무것도 실행하지 못했고, 2026-12-14에 1~2단계, WinUSB 드라이버, 3단계 probe, ROM 빌드까지 확인했어요([Windows에서 고친 것](#windows에서-고친-것-2026-12-14)). 희소 파일 처리(`app/archive.py`)는 실제 Windows에서 확인하지 않았어요.
 - 09:19 USB 오류의 원인과 재현 조건.
 - crash(0) 뒤 BROM으로 갈지 Preloader로 돌아올지를 정하는 조건.
 - 언락 뒤 순정 OS의 부팅. 언락 직후 바로 커스텀 ROM을 올렸어요.

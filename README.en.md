@@ -12,7 +12,7 @@
 
 A toolkit for repurposing the **Npay Connect** payment terminal (`s1551_public_combo`, MediaTek MT6768/MT6769) as a regular Android device. It keeps the stock kernel and vendor HAL, puts a LineageOS 23.2 (Android 16) GSI on slot A, and adds a hardware service and Kotlin SDK for the card reader and LEDs.
 
-An installer guides you from backing up the stock state and unlocking the bootloader to building, installing and verifying the ROM, and you can resume where you stopped. It installs with one command and needs nothing else installed by hand.
+An installer guides you from backing up the stock state and unlocking the bootloader to building and installing the ROM, and you can resume where you stopped. It installs with one command and needs nothing else installed by hand.
 
 ![Installer](docs/screenshots/main-en-light.png)
 
@@ -70,7 +70,7 @@ When installation is done and you close the window, the program folder and the t
 | 4. Bootloader unlock | Writes the unlocked state to seccfg and checks `unlocked=yes` in the bootloader. Skipped if already unlocked | **Yes** |
 | 5. Stock backup | Creates the stock slot A restore files, packs the session as `backups/npay-connect-<serial>.zip` and verifies it by reading it back | No |
 | 6. ROM build | Choose build options, fetch the base GSI and build `system.img` under `builds/` | No |
-| 7. ROM install | Checks backup and image hashes, writes slot A and verifies the boot | **Yes** |
+| 7. ROM install | Checks backup and image hashes, writes slot A and reboots | **Yes** |
 
 Each step recognizes work that is already done and skips it. You cannot stop while the device is being written. See [How it works](docs/how-it-works.en.md) for the details and for doing everything by hand.
 
@@ -88,7 +88,7 @@ Each step recognizes work that is already done and skips it. You cannot stop whi
 | System language | Korean / English | Korean |
 | First-boot setup | As is / Skip (offline, reporting off) | As is |
 
-> While ADB is on, anyone who plugs a cable into USB-C gets a root shell without authorization. On boots with ADB on, USB-C is switched to PC connection mode so ADB is wired only, and wireless (5555) is not opened. Choosing Always asks again with a warning. With the default, Off, the automatic boot verification after installing is skipped and you are shown how to check by hand.
+> While ADB is on, anyone who plugs a cable into USB-C gets a root shell without authorization. On boots with ADB on, USB-C is switched to PC connection mode so ADB is wired only, and wireless (5555) is not opened. Choosing Always asks again with a warning.
 
 To build by hand, see `python app/scripts/build_rom.py --help`.
 

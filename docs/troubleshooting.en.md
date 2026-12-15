@@ -387,60 +387,34 @@ This is when writing (`install`, `update`) stopped partway. Once writing has beg
 
 ## ADB after boot
 
-Boot verification connects over USB ADB. On boots with ADB on, the boot script switches USB-C to PC connection mode and the device appears with the same serial as in fastboot. Wireless 5555 is not opened. [Source](trial-and-error.en.md#after-android-boots) The "Allow ADB" build option defaults to Off (`off`), so for a build with the default the flow skips boot verification.
+The installer stops after writing and rebooting; it does not verify the boot over ADB. Installation is done when the device shows the setup wizard or the home screen. The first boot can take a few minutes.
 
-Run the verification command in the program folder. Pass the build folder under the output folder's `builds/` as `--release`.
+ADB connects over USB only. When USB debugging is on, the boot script switches USB-C to PC connection mode and the device appears with the same serial as in fastboot. Wireless 5555 is not opened. [Source](trial-and-error.en.md#after-android-boots) The "Allow ADB" build option defaults to Off (`off`), so turn on USB debugging in Developer options on the device when you need ADB.
+
+### Checking the install by hand
+
+Turn on USB debugging, approve the computer on the device at the first connection, then look at these values.
 
 ```sh
-work/mtk-venv/bin/python -m app.cli install_rom verify-boot --serial <serial> --release <output folder>/builds/<build folder>
+adb -s <serial> shell getprop ro.lineage.version       # the base's value (e.g. 23.2-20260524-GAPPS-EXT4-GSI)
+adb -s <serial> shell getprop ro.boot.slot_suffix      # _a
+adb -s <serial> shell getprop init.svc.npay-reader     # running
+adb -s <serial> shell getenforce                       # Enforcing
+adb -s <serial> shell npay-hw identity                 # card reader module identity, e.g. NC1-KIS 0010
 ```
 
-### `This build turns ADB off, so boot verification is skipped.`
-
-- **Cause**: the build has ADB Off (`off`, the default). ADB is turned off on every boot.
-- **Fix**: to verify, turn on USB debugging in Developer options on the device and run the command above. It turns off again at the next reboot. If closing the window deleted the program folder, install again with the one-line command first.
-
-### `Could not find the device over USB ADB.`
-
-- **Cause**: boot has not finished, USB-C is unplugged, or the build predates wired ADB (only wireless 5555 opens). Turning USB debugging off and on after boot does not put USB-C back in device mode (that only happens at boot).
-- **Fix**: check the cable and reboot. For an older build, enter the device IP in the next prompt to verify wirelessly. If you need wired ADB, `update` to a current build.
-
-### `Could not connect to <IP>:5555.` (wireless verification of an older build)
-
-- **Cause**: the device and the computer are on different networks, the IP is wrong, or USB debugging is off.
-- **Fix**: connect the device to Wi-Fi and recheck the IP in Settings > About phone.
+If `npay-hw identity` fails, an earlier card test may have been cut off and left the module in factory mode. Query it again. [Card reader record](trial-and-error.en.md#four-fixes-found-on-the-device)
 
 ### ADB closed after a reboot (`first-boot` build)
 
-- **Cause**: with ADB set to "First boot after install only" (`first-boot`), ADB and rooted debugging are on for the first boot of a new build and turned off once on the next boot. That is why verification must happen on the first boot after install.
-- **Fix**: turn on USB debugging in Developer options; USB-C switches to PC connection mode too, and it stays on across reboots from then on. Then verify with the command above.
+- **Cause**: with ADB set to "First boot after install only" (`first-boot`), ADB and rooted debugging are on for the first boot of a new build and turned off once on the next boot.
+- **Fix**: turn on USB debugging in Developer options; USB-C switches to PC connection mode too, and it stays on across reboots from then on.
 - _This option's on-device behavior has only been checked with host shell tests and is not yet verified on real hardware._
 
 ### Checking which build options are on the device
 
 - The option values are rendered into the device's `/system/bin/npay-defaults` script at build time. There is no separate settings file.
 - With ADB open, `adb -s <serial> shell grep '^NPAY_' /system/bin/npay-defaults` shows `NPAY_BUILD`, `NPAY_ADB`, `NPAY_SCREEN_TIMEOUT` (milliseconds or `default`), and `NPAY_KEYBOARD`. On the computer, the build folder's `manifest.json` has them under `options` and `build_id`.
-
-### `Couldn't confirm boot completion over ADB.`
-
-- **Cause**: it connected, but `sys.boot_completed=1` did not appear within 5 minutes.
-- **Fix**: check the device screen. Once it has booted, press "Next"; it asks whether to skip the write and continue from boot verification.
-
-### `verify-boot failed.`
-
-| Message | Meaning |
-| --- | --- |
-| `SELinux is not enforcing.` | It booted with the policy not enforced. |
-| `Missing or disabled Google system packages: …` | A GAPPS build is missing, or has disabled, some of the Play Store, Google Play services, and Google Services Framework. |
-| `Unexpected LineageOS release: …` | A different build is on the device. |
-| `<prop>=<value>, expected <value>` | The slot, Android version, ABI, or similar is not as expected. |
-
-What is checked and the values seen on the real device are in [Device observations](trial-and-error.en.md#device-observations-2026-12-09).
-
-### `npay-hw identity failed.`
-
-- **Cause**: the card reader module's identity query failed. It is only a warning; the install itself finished. An earlier card check may have been cut off, leaving the module in factory mode.
-- **Fix**: query again with `adb -s <serial> shell npay-hw identity`. The record shows `NC1-KIS 0010` (`NC1-KIC 0012` on the KICC unit). [Card reader record](trial-and-error.en.md#four-fixes-found-on-the-device)
 
 ### Connected over wireless debugging, but it drops after `adb root`
 

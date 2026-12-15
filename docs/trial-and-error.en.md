@@ -269,7 +269,7 @@ This base was added to the build script as `gapps-20261207`, and if `/adb_keys` 
 | 5. Allocate system_a | Reads main_a's members and group limit from lpdump and sums the device's current logical sizes. Runs `resize-logical-partition` only as far as needed and reads the size back. | The image is 1,637,875,712 bytes larger than stock system_a (1,649,479,680 bytes). A group limit of 0 is liblp's notation for unlimited. fastbootd has the final say on whether allocation fits, and the script stops if it fails. |
 | 6. System and data | If `-S 128M flash system_a` succeeds, runs `format:f2fs userdata` only for a fresh install (`install`). | If flashing errors out, the format command is not sent. |
 | 7. Boot verification setup | Returns to the bootloader, re-reads product/slot/unlock/secure, applies disable-verity/disable-verification to the same device's stock vbmeta_a, writes it, and reboots. | This is the step that changes the verification settings of the signed stock vbmeta. |
-| 8. First boot | After ADB connects, `verify-boot` queries boot_completed, slot, Android version/ABI/Lineage release, the reader service, enforcing, and the Google packages. | A fastboot OKAY only means the write finished. |
+| 8. First boot | The tool does not check it. The user looks for the setup wizard or the home screen on the device. | A fastboot OKAY only means the write finished. Until 2026-12-15 `verify-boot` ran over ADB ([Why boot verification was dropped](#why-boot-verification-was-dropped-2026-12-15)). |
 
 Sources: howto §4 and §8–13, [AOSP fastbootd](https://source.android.com/docs/core/architecture/bootloader/fastbootd), [Dynamic partition groups](https://source.android.com/docs/core/ota/dynamic_partitions/implement).
 
@@ -277,7 +277,12 @@ Sources: howto §4 and §8–13, [AOSP fastbootd](https://source.android.com/doc
 - `restore` re-verifies the same device's backup, writes the stock logical system_a in fastbootd, and writes the original vbmeta_a in the bootloader with no flag changes. There is no userdata format. The byte-level allocation of the entire original super and user files already wiped cannot be restored from these two partitions alone.
 - `update` is for switching to a newer build of the same release. It goes through the same checks as `install`, writes `system_a`, and reapplies the vbmeta_a flags, but skips the userdata format. The `--confirm` value is `KEEP-USERDATA:<serial>`.
 - Since 2026-12-13 the setup helper asks with a warning dialog (Yes/No, default No) before writing to the device, and on Yes fills in the `--confirm` value for the script. When running the scripts directly, you pass `--confirm` yourself.
-- On a build with ADB off (`--adb off`, the default), ADB is closed after install, so the setup helper skips step 8's `verify-boot` and explains how to check by hand.
+
+### Why boot verification was dropped (2026-12-15)
+
+- **Decision**: the user removed the ADB boot verification at the end of the install (`install_rom.py verify-boot`, and the flow's boot wait, verification and `npay-hw identity` query). The installer only writes and reboots; the user checks the first boot on the device screen.
+- **Background**: the default build has ADB off (`--adb off`), so verification was skipped in most installs, and 23.2 has `ro.adb.secure=1`, so the first connection must be approved on the device. The wireless ADB prompt for older builds is no longer used either.
+- **What changed**: the prompt to clean up older builds now comes when this run finished writing, instead of after verification passed. The checkpoint that asked whether to continue from verification after writing (`install_flashed`) is gone too. Values to check by hand are kept in [How it works](how-it-works.en.md#first-boot-and-checking-by-hand) and [Troubleshooting](troubleshooting.en.md#checking-the-install-by-hand).
 
 ### 2026-12-09 device install
 

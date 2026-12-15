@@ -1,5 +1,5 @@
 {
-  "flow.cleanup.build": "Delete the older build {path}? {release} is the one verified on the device.",
+  "flow.cleanup.build": "Delete the older build {path}? {release} is the one installed on the device.",
   "flow.cleanup.deleted": "Deleted.",
   "flow.cleanup.session": "Delete the session folder {path}? The verified {zip} has the same content.",
   "flow.cleanup.session_deleted": "Deleted. Pick the zip next time and it will be unpacked again.",

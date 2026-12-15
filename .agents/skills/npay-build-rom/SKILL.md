@@ -33,7 +33,7 @@ description: Npay Connect용 LineageOS 23.2(또는 22.2) system.img를 빌드하
 
 점검 앱 서명 키는 `--hw-test-keystore`(기본 `work/keys/npay-hwtest.p12`와 `.pass`)예요. 처음 빌드할 때 만들고, 배포용 APK(`app/scripts/build_hwtest.py --out <파일>.apk`)도 같은 키로 서명해요. 키 파일은 저장소에 넣지 않아요.
 
-ADB가 켜져 있으면 같은 네트워크의 누구나 승인 없이 root 셸을 얻어요. `off`는 새 빌드의 첫 부팅에 한 번 닫고, `first-boot`는 새 빌드의 첫 부팅에 열고 다음 부팅에 한 번 닫고, `always`는 매 부팅 열어요. 그 밖의 부팅은 사용자가 설정에서 바꾼 USB 디버깅을 그대로 둬요(설치 흐름은 경고로 한 번 더 확인해요). `off` 빌드는 설치 흐름이 자동 부팅 검증을 건너뛰어요. `--screen-timeout`은 기기 스크립트의 `NPAY_SCREEN_TIMEOUT`(ms 또는 `default`)이 되고, `default`는 지금 값이 이 스크립트가 넣을 수 있는 값일 때만 60000으로 되돌려요. 이 동작을 바꾸면 `tests/test_rom_defaults.py`를 같이 고쳐요.
+ADB가 켜져 있으면 같은 네트워크의 누구나 승인 없이 root 셸을 얻어요. `off`는 새 빌드의 첫 부팅에 한 번 닫고, `first-boot`는 새 빌드의 첫 부팅에 열고 다음 부팅에 한 번 닫고, `always`는 매 부팅 열어요. 그 밖의 부팅은 사용자가 설정에서 바꾼 USB 디버깅을 그대로 둬요(설치 흐름은 경고로 한 번 더 확인해요). `--screen-timeout`은 기기 스크립트의 `NPAY_SCREEN_TIMEOUT`(ms 또는 `default`)이 되고, `default`는 지금 값이 이 스크립트가 넣을 수 있는 값일 때만 60000으로 되돌려요. 이 동작을 바꾸면 `tests/test_rom_defaults.py`를 같이 고쳐요.
 
 ## 빌드하기
 

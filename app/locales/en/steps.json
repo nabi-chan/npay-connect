@@ -5,7 +5,7 @@
   "steps.build.title": "Build ROM",
   "steps.dump.detail": "Read the whole eMMC over BROM (about 80 min, read-only)",
   "steps.dump.title": "Pre-unlock backup",
-  "steps.install.detail": "Write slot A and verify the boot",
+  "steps.install.detail": "Write slot A and reboot",
   "steps.install.title": "Install ROM",
   "steps.setup.detail": "Tools (JDK, Kotlin, adb/fastboot), Python environment, OS components, Android SDK",
   "steps.setup.title": "Dependencies",

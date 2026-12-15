@@ -38,7 +38,7 @@ work/mtk-venv/bin/python -m app.cli  ──(창이 켜져 있으면 app/session.
 | `app/scripts/brom_unlock.py` | mtkclient로 BROM·DA까지 내려가 probe, 언락 전 백업, check, seccfg 언락 |
 | `app/scripts/enter_fastboot.py` | Preloader에서 bootloader fastboot로 들어가기(macOS·Linux 직렬 포트, Windows libusb) |
 | `app/scripts/stock_backup.py` | USER 사본의 super에서 순정 system_a, lpdump 텍스트, device.json 만들기 |
-| `app/scripts/install_rom.py` | plan, probe, preflight, install, update, restore, verify-boot |
+| `app/scripts/install_rom.py` | plan, probe, preflight, install, update, restore |
 | `app/scripts/build_rom.py` | 베이스 GSI 식별, 리더 서비스·정책·SDK·기본값·키보드 넣기, 빌드 옵션, manifest |
 | `app/scripts/ext4img.py` | 순수 Python ext4 편집기. 외부 도구 없이 Windows에서도 빌드해요 |
 | `app/scripts/build_sdk.py` | `sdk/`를 `out/sdk/npay-hardware-sdk-<버전>.jar`와 sources jar로 패키징 |

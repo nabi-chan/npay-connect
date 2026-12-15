@@ -201,37 +201,6 @@ class ReleaseTest(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             self.assertEqual(rom.read_manifest(folder)[1], "gapps")
 
-    def test_google_system_packages(self):
-        common = ["1", "_a", "35", "15", "arm64-v8a", "running", "Enforcing"]
-        packages = [f"package:{p}" for p in rom.GOOGLE_PACKAGES]
-        gapps = [rom.REFERENCES["gapps"].lineage_version, *common]
-        with patch.object(rom, "run", side_effect=[*gapps, "\n".join(packages)]) as adb:
-            rom.verify_boot("fixture")
-            adb.assert_called_with(["adb", "-s", "fixture", "shell", "pm", "list", "packages",
-                                    "-s", "-e", "--user", "0"], 20)
-        with patch.object(rom, "run", side_effect=[*gapps, "\n".join(packages[:-1])]):
-            with self.assertRaisesRegex(ValueError, "com.google.android.gsf"):
-                rom.verify_boot("fixture")
-        newer = [rom.REFERENCES["gapps-20261207"].lineage_version, *common]
-        with patch.object(rom, "run", side_effect=[*newer, "\n".join(packages[:-1])]):
-            with self.assertRaisesRegex(ValueError, "com.google.android.gsf"):
-                rom.verify_boot("fixture")
-        vanilla = rom.REFERENCES["vanilla"].lineage_version
-        with patch.object(rom, "run", side_effect=[vanilla, *common]):
-            rom.verify_boot("fixture")
-        with patch.object(rom, "read_manifest", return_value=({}, "gapps")), \
-             patch.object(rom, "run", return_value=vanilla):
-            with self.assertRaisesRegex(ValueError, "(?i)unexpected LineageOS"):
-                rom.verify_boot("fixture", Path("expected-gapps"))
-        # 23.2는 Android 16(API 36)을 기대한다. 22.2 값(35, 15)이면 실패한다.
-        new = [rom.REFERENCES["gapps-23.2"].lineage_version, "1", "_a", "36", "16", "arm64-v8a", "running", "Enforcing"]
-        with patch.object(rom, "run", side_effect=[*new, "\n".join(packages)]):
-            rom.verify_boot("fixture")
-        with patch.object(rom, "run", side_effect=[rom.REFERENCES["gapps-23.2"].lineage_version, *common]):
-            with self.assertRaisesRegex(ValueError, "ro.build.version.sdk"):
-                rom.verify_boot("fixture")
-
-
 
 class BackupCheck(unittest.TestCase):
     """7단계 백업 대조: 쓰기·복구에 쓰는 파일은 해시로, USER 원본은 크기만. 통과한 파일은 바뀌지 않았으면 다시 읽지 않는다."""

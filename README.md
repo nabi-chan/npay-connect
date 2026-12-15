@@ -12,7 +12,7 @@
 
 네이버페이 결제 단말 **Npay Connect**(`s1551_public_combo`, MediaTek MT6768/MT6769)를 일반 Android 기기로 다시 쓰는 도구예요. 순정 커널과 vendor HAL은 그대로 두고 A 슬롯에 LineageOS 23.2(Android 16) GSI를 올린 뒤 카드 리더·LED를 다루는 하드웨어 서비스와 Kotlin SDK를 넣어요.
 
-설치 도우미가 순정 상태 백업과 부트로더 언락부터 ROM 빌드, 설치, 부팅 검증까지 안내하고, 멈춘 곳에서 이어 할 수 있어요. 명령 한 줄로 설치하고 따로 깔 것은 없어요.
+설치 도우미가 순정 상태 백업과 부트로더 언락부터 ROM 빌드, 설치까지 안내하고, 멈춘 곳에서 이어 할 수 있어요. 명령 한 줄로 설치하고 따로 깔 것은 없어요.
 
 ![설치 도우미](docs/screenshots/main-ko-light.png)
 
@@ -70,7 +70,7 @@ irm https://raw.githubusercontent.com/nabi-chan/npay-connect/main/NpayConnect.ps
 | 4. 부트로더 언락 | seccfg에 언락 상태를 쓰고 bootloader에서 `unlocked=yes`를 확인해요. 이미 언락된 기기는 건너뛰어요 | **예** |
 | 5. 순정 백업 | 순정 A 슬롯 복구 파일을 만들고 세션을 `backups/npay-connect-<시리얼>.zip`으로 묶어 다시 읽어 검증해요 | 아니요 |
 | 6. ROM 빌드 | 빌드 옵션을 고르고 베이스 GSI를 받아 `builds/` 아래에 `system.img`를 만들어요 | 아니요 |
-| 7. ROM 설치 | 백업·이미지 해시를 확인하고 A 슬롯에 기록한 뒤 부팅을 검증해요 | **예** |
+| 7. ROM 설치 | 백업·이미지 해시를 확인하고 A 슬롯에 기록한 뒤 재부팅해요 | **예** |
 
 각 단계는 이미 끝난 일을 알아보고 건너뛰어요. 기기에 쓰는 동안에는 멈출 수 없어요. 원리와 손으로 하는 방법은 [작동 원리](docs/how-it-works.md)에 있어요.
 
@@ -88,7 +88,7 @@ irm https://raw.githubusercontent.com/nabi-chan/npay-connect/main/NpayConnect.ps
 | 시스템 언어 | 한국어 / 영어 | 한국어 |
 | 초기 설정 | 그대로 / 건너뛰기(오프라인, 보고·수집 끔) | 그대로 |
 
-> ADB가 켜져 있으면 USB-C에 케이블을 꽂은 누구나 승인 없이 root 셸을 얻어요. ADB를 켜는 부팅에는 USB-C를 PC 연결 모드로 바꿔 유선으로만 연결되고, 무선(5555)은 열지 않아요. '계속'을 고르면 경고로 한 번 더 확인해요. 기본값 '끄기'면 설치 뒤 자동 부팅 검증을 건너뛰고 손으로 확인하는 방법을 알려 줘요.
+> ADB가 켜져 있으면 USB-C에 케이블을 꽂은 누구나 승인 없이 root 셸을 얻어요. ADB를 켜는 부팅에는 USB-C를 PC 연결 모드로 바꿔 유선으로만 연결되고, 무선(5555)은 열지 않아요. '계속'을 고르면 경고로 한 번 더 확인해요.
 
 손으로 빌드할 때는 `python app/scripts/build_rom.py --help`를 보세요.
 

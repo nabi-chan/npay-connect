@@ -49,8 +49,6 @@ class Reference:
     lineage_version: str
     # 22.2(Android 15)와 23.2(Android 16)는 이 값들이 다르다. 기본값은 22.2 베이스의 값이고, 23.2 베이스는 아래에서 덮어쓴다.
     lineage: str = "22.2"  # --lineage 값
-    sdk: str = "35"  # ro.build.version.sdk
-    release: str = "15"  # ro.build.version.release
     mapping: str = "202404"  # plat_sepolicy_and_mapping.sha256에 들어간 SELinux mapping(/system/etc/selinux/mapping/)
     version_prop: str = "/system/build.prop"  # ro.lineage.version이 있는 파일
 
@@ -65,9 +63,9 @@ REFERENCES = {
                                 "22.2-20261207-UNOFFICIAL-gsi_arm64"),
     # 같은 배포처(misterztr-gsi, LineageOS/Android 16)의 23.2. 플랫폼 서명 키가 22.2와 달라 데이터 유지 업데이트는 안 된다.
     "gapps-23.2": Reference(3446353920, "321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4",
-                            "23.2-20260524-GAPPS-EXT4-GSI", "23.2", "36", "16", "202504", "/system/product/etc/build.prop"),
+                            "23.2-20260524-GAPPS-EXT4-GSI", "23.2", "202504", "/system/product/etc/build.prop"),
     "vanilla-23.2": Reference(2733260800, "7b9ba62e8b48b6e40432be949ae0858a8971175c79502550e74691222d3889ff",
-                              "23.2-20260524-VANILLA-EXT4-GSI", "23.2", "36", "16", "202504", "/system/product/etc/build.prop"),
+                              "23.2-20260524-VANILLA-EXT4-GSI", "23.2", "202504", "/system/product/etc/build.prop"),
 }
 LINEAGE_VERSIONS = ("22.2", "23.2")
 # HeliBoard 4.2 release APK (github.com/Helium314/HeliBoard, GPL-3.0): the base's AOSP keyboard has

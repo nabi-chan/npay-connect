@@ -98,7 +98,7 @@ class Flow(Runner, SetupTools):
         self.ui = ui
         self.state = State(state_path)
         self.session = self.session_unzipped = self.serial = self.release = None
-        self.verified = False
+        self.installed = False  # 이번 실행에서 ROM을 기록했다(이전 빌드 정리를 묻는다)
         self.uninstall_pending = False
         self.password = None
         self.run_start = time.monotonic()
@@ -151,7 +151,7 @@ class Flow(Runner, SetupTools):
         if step == "build":
             return 240
         if step == "install":
-            return 300 if st.get("install_flashed") else 900
+            return 600
         return 0
 
     def report_overall(self, current):
@@ -764,71 +764,6 @@ class Flow(Runner, SetupTools):
         except (OSError, ValueError, TypeError):
             return {}
 
-    def release_options(self):
-        return self.release_manifest().get("options") or {}
-
-    def wait_adb(self, serial, network=False, limit=300):
-        """기기가 ADB에 나타나고 부팅을 마칠 때까지 기다린다. network면 adb connect로 붙는다(예전 빌드).
-        USB는 부팅이 끝나고 부팅 스크립트가 USB-C를 장치 모드로 바꾼 뒤에 나타난다."""
-        if network:
-            while True:
-                out = quiet_run(["adb", "connect", serial], capture_output=True, text=True).stdout
-                state = quiet_run(["adb", "-s", serial, "get-state"], capture_output=True, text=True).stdout.strip()
-                if "connected to" in out and state == "device":
-                    break
-                if not self.ui.ask(t("install.adb.retry", serial=serial), True):
-                    return False
-        label = t("install.boot.label")
-        t0 = time.monotonic()
-        self.ui.task_start(label, 300, "command")
-        while True:
-            value = quiet_run(["adb", "-s", serial, "shell", "getprop", "sys.boot_completed"],
-                              capture_output=True, text=True).stdout.strip()
-            elapsed = time.monotonic() - t0
-            if value == "1":
-                self.ui.task_done(label, elapsed, True)
-                return True
-            if elapsed > limit or self.ui.cancel_requested():
-                self.ui.task_done(label, elapsed, False)
-                return False
-            self.ui.task(label, None, elapsed, limit - elapsed, "")
-            time.sleep(5)
-
-    def later_command(self):
-        # 이 흐름을 돌리는 venv의 Python으로 안내한다 (시스템 python에는 의존성이 없다).
-        return (f"{self.rel(sys.executable)} -m app.cli install_rom verify-boot --serial {self.serial or '<시리얼>'} "
-                f"--release {self.rel(self.release)}")
-
-    def verify_install(self):
-        adb = self.release_options().get("adb", "always")  # 옵션이 생기기 전 빌드는 ADB를 늘 켰다.
-        if adb == "off":
-            self.ui.say(t("install.verify.adb_off", command=self.later_command()))
-            return
-        text = t("install.verify.notice")
-        if adb == "first-boot":
-            text += "\n" + t("install.verify.first_boot")
-        self.ui.notice(text)
-        # 부팅 스크립트가 USB-C를 장치 모드로 두면 fastboot와 같은 시리얼로 USB ADB에 나타난다.
-        serial = self.serial
-        if not (serial and self.wait_adb(serial)):
-            # 유선 ADB를 넣기 전 빌드(무선 5555만 열림)이거나 USB로 나타나지 않았다.
-            self.ui.warn(t("install.verify.no_usb"))
-            answer = self.ui.ask_value(t("install.verify.ip"), self.state.get("adb_serial", "")).strip()
-            if not answer:
-                self.ui.say(t("install.verify.later", command=self.later_command()))
-                return
-            serial = answer if ":" in answer else f"{answer}:5555"
-            self.state.set("adb_serial", serial)
-            if not self.wait_adb(serial, network=True):
-                raise Abort(t("install.verify.no_boot"))
-        self.must(self.script("install_rom", "verify-boot", "--serial", serial, "--release", self.release),
-                  t("install.verify.failed"))
-        self.ui.say(t("install.identity.explain"))
-        if self.run(["adb", "-s", serial, "shell", "npay-hw", "identity"])[0]:
-            self.ui.warn(t("install.identity.failed"))
-        self.state.set("install_verified", True)
-        self.verified = True
-
     def ask_install_action(self, lineage):
         """업데이트(userdata 유지), 새로 설치, 순정 복구 중 하나를 고른다. 설치된 LineageOS 버전과 다르면 업데이트는 다시 고르게 한다."""
         installed = self.state.get("installed_lineage")
@@ -853,13 +788,6 @@ class Flow(Runner, SetupTools):
             raise Abort(t("install.need_backup"))
         if not self.pick_release(ask=True):  # 빌드가 여럿이면 설치할 빌드를 고른다(기본값은 마지막으로 쓴 빌드)
             raise Abort(t("install.need_build", path=self.out_root()))
-        if self.state.get("install_flashed") == str(self.release):
-            self.ui.say(t("install.flashed.saved", release=self.rel(self.release),
-                          action=self.state.get("install_action")))
-            if self.ui.ask(t("install.flashed.ask"), True):
-                self.verify_install()
-                return
-            self.state.delete("install_flashed")
         self.ensure_bootloader()
         values = self.probe_device()
         self.ui.say(" · ".join(f"{k}={v}" for k, v in values.items()))
@@ -882,9 +810,9 @@ class Flow(Runner, SetupTools):
         self.must(self.script("install_rom", action, "--serial", self.serial, "--backups", s, "--release",
                               self.release, "--confirm", typed, label=action, expect=600, cancellable=False),
                   t("install.write.failed", action=action))
-        self.state.set("install_flashed", str(self.release))
         self.state.set("installed_lineage", lineage)
-        self.verify_install()
+        self.installed = True
+        self.ui.say(t("install.done"))
 
     # ------------------------------------------------------------ 정리
 
@@ -900,7 +828,7 @@ class Flow(Runner, SetupTools):
                 shutil.rmtree(self.session)
                 self.state.delete("session")
                 self.ui.say(t("flow.cleanup.session_deleted"))
-        if not (self.verified and self.release):
+        if not (self.installed and self.release):
             return
         for d in sorted(self.out_root().glob("*")):
             if d.is_dir() and d != self.release and \

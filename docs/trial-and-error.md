@@ -269,7 +269,7 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 | 5. system_a 할당 | lpdump에서 main_a 구성원과 그룹 한도를 읽고 기기의 현재 logical 크기를 합산해요. 필요한 만큼만 `resize-logical-partition` 하고 크기를 다시 읽어요. | 이미지가 순정 system_a(1,649,479,680바이트)보다 1,637,875,712바이트 커요. 그룹 한도 0은 liblp의 무제한 표기예요. 할당 가능 여부는 fastbootd가 최종 판정하고 실패하면 멈춰요. |
 | 6. 시스템·데이터 | `-S 128M flash system_a`가 성공하면, 최초 설치(`install`)에서만 `format:f2fs userdata`를 실행해요. | 플래시에서 오류가 나면 포맷 명령을 보내지 않아요. |
 | 7. 부트 검증 설정 | bootloader로 돌아와 product·슬롯·unlock·secure를 다시 읽고, 같은 기기의 stock vbmeta_a에 disable-verity/disable-verification을 적용해 기록한 뒤 재부팅해요. | 서명된 순정 vbmeta의 검증 설정을 바꾸는 단계예요. |
-| 8. 첫 부팅 | ADB 연결 뒤 `verify-boot`로 boot_completed, 슬롯, Android 버전·ABI·Lineage 릴리스, reader 서비스, enforcing, Google 패키지를 조회해요. | fastboot의 OKAY는 쓰기가 끝났다는 뜻일 뿐이에요. |
+| 8. 첫 부팅 | 도구는 확인하지 않아요. 사용자가 기기 화면에서 초기 설정이나 홈 화면을 확인해요. | fastboot의 OKAY는 쓰기가 끝났다는 뜻일 뿐이에요. 2026-12-15까지는 ADB로 `verify-boot`를 돌렸어요([부팅 검증을 뺀 이유](#부팅-검증을-뺀-이유-2026-12-15)). |
 
 근거는 howto 4·8~13절, [AOSP fastbootd](https://source.android.com/docs/core/architecture/bootloader/fastbootd), [동적 파티션 그룹](https://source.android.com/docs/core/ota/dynamic_partitions/implement)에 있어요.
 
@@ -277,7 +277,12 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 - `restore`는 같은 기기의 백업을 다시 검증해 fastbootd에서 순정 logical system_a를 쓰고 bootloader에서 원본 vbmeta_a를 플래그 변경 없이 기록해요. userdata 포맷은 없어요. 원본 super 전체의 바이트 단위 할당이나 이미 지워진 사용자 파일은 이 두 파티션만으로 복원되지 않아요.
 - `update`는 같은 릴리스의 새 빌드로 바꿀 때 써요. `install`과 같은 확인을 거쳐 `system_a`를 쓰고 vbmeta_a 플래그를 다시 적용하되 userdata 포맷을 건너뛰어요. `--confirm` 값은 `KEEP-USERDATA:<시리얼>`이에요.
 - 2026-12-13부터 설치 도우미는 기기에 쓰기 전에 경고 대화상자(예/아니요, 기본 '아니요')로 묻고, '예'면 `--confirm` 값을 채워 스크립트에 넘겨요. 스크립트를 직접 실행할 때는 `--confirm`을 직접 줘야 해요.
-- ADB를 끈 빌드(`--adb off`, 기본값)는 설치 뒤 ADB가 닫혀 있어서, 설치 도우미가 8단계의 `verify-boot`를 건너뛰고 수동으로 확인하는 방법을 안내해요.
+
+### 부팅 검증을 뺀 이유 (2026-12-15)
+
+- **결정**: 사용자가 설치 마지막의 ADB 부팅 검증(`install_rom.py verify-boot`, 설치 흐름의 부팅 대기·검증·`npay-hw identity` 조회)을 없애기로 했어요. 설치 도우미는 기록과 재부팅까지만 하고, 첫 부팅은 사용자가 기기 화면으로 확인해요.
+- **배경**: 기본 빌드는 ADB가 꺼져 있어(`--adb off`) 대부분의 설치에서 검증이 건너뛰어졌고, 23.2는 `ro.adb.secure=1`이라 처음 연결할 때 기기에서 승인해야 해요. 예전 빌드를 위한 무선 ADB 입력도 이제 쓰지 않아요.
+- **바뀐 것**: 이전 빌드 정리 질문은 검증 통과 대신 이번 실행에서 기록을 마쳤을 때 해요. 기록 뒤 '검증부터 이어 갈지' 묻던 체크포인트(`install_flashed`)도 없앴어요. 손으로 확인할 값은 [작동 원리](how-it-works.md#첫-부팅과-직접-확인)와 [문제 해결](troubleshooting.md#설치가-잘-됐는지-직접-확인하고-싶어요)에 남겼어요.
 
 ### 2026-12-09 실기기 설치
 

@@ -60,7 +60,7 @@ flowchart TD
     S3 --> S4[4. Bootloader unlock<br>writes seccfg]
     S4 --> S5[5. Stock backup<br>recovery files and zip]
     S5 --> S6[6. ROM build<br>host only]
-    S6 --> S7[7. ROM install<br>system_a, vbmeta_a, userdata<br>boot verification]
+    S6 --> S7[7. ROM install<br>system_a, vbmeta_a, userdata<br>reboot]
 ```
 
 | Step | Device state | Written to the device | Time |
@@ -71,7 +71,7 @@ flowchart TD
 | 4. Bootloader unlock | Preloader → BROM, checked in the bootloader | seccfg | 1 min + checks |
 | 5. Stock backup | Bootloader only if the serial is unknown | Nothing | 10 to 20 min |
 | 6. ROM build | Not needed | Nothing | About 5 min |
-| 7. ROM install | bootloader ↔ fastbootd, verified in Android | system_a, vbmeta_a, userdata (first install) | About 10 min + initial setup |
+| 7. ROM install | bootloader ↔ fastbootd | system_a, vbmeta_a, userdata (first install) | About 10 min + initial setup |
 
 The installer runs the same order and leaves a checkpoint in `work/run-state.json` whenever a step or a long task finishes. The window's "Next" runs only the next step in the checkpoint. By hand, keep your own notes on how far you got.
 
@@ -292,7 +292,7 @@ You can also call `"$PY" -m app.cli <script> [args]`. It puts the tools in `tool
 | `app/scripts/stock_backup.py` | Makes the stock `system_a`, `lpdump-a.txt` and `device.json` from super in the USER copy | Not needed |
 | `app/scripts/build_rom.py` | Renders `templates/` with the build options and puts the reader service, policy, defaults and keyboard into a GSI copy | Not needed |
 | `app/scripts/ext4img.py` | The ext4 editor used by `build_rom.py` | Not needed |
-| `app/scripts/install_rom.py` | `probe`, `preflight`, `install`, `update`, `restore`, `verify-boot` | bootloader, fastbootd, ADB |
+| `app/scripts/install_rom.py` | `probe`, `preflight`, `install`, `update`, `restore` | bootloader, fastbootd |
 | `app/scripts/build_sdk.py` | Builds the Kotlin SDK jar for apps | Not needed |
 | `app/scripts/build_hwtest.py` | Builds only the hardware test app APK (for release, same key as the ROM) | Not needed |
 
@@ -1047,20 +1047,19 @@ fastboot -s "$SERIAL" reboot
 "$PY" app/scripts/install_rom.py restore --serial "$SERIAL" --backups "$SESSION" --confirm "RESTORE-A:$SERIAL"
 ```
 
-### First boot and verification
+### First boot and checking by hand
 
-ADB connects over USB. In the stock state this board's USB-C is in host mode once Android is up, so a computer cannot see it. So the hardware switch follows USB debugging: device mode while it is on, host mode while it is off (`npay-usb`). Wireless 5555 is closed. [Source](trial-and-error.en.md#after-android-boots)
+The installer ends once the reboot is requested; it does not verify the boot over ADB. Installation is done when the device shows the setup wizard or the home screen. The first boot can take a few minutes. fastboot's `OKAY` only means the write finished, so do look at the screen.
 
-1. Keep USB-C connected and wait for the boot to finish. The serial is the same as in fastboot.
-2. Open ADB. A build with the default (`--adb off`) has ADB closed, so the installer skips boot verification and shows the command below. To verify, turn on USB debugging in Developer options; it stays on across reboots. With `--adb first-boot`, verify **during this first boot right after installing**; ADB closes once on the next boot.
+To check by hand, connect ADB over USB. In the stock state this board's USB-C is in host mode once Android is up, so a computer cannot see it. So the hardware switch follows USB debugging: device mode while it is on, host mode while it is off (`npay-usb`). Wireless 5555 is closed. [Source](trial-and-error.en.md#after-android-boots) A build with the default (`--adb off`) has ADB closed, so turn on USB debugging in Developer options; it stays on across reboots. On 23.2 the first connection must be approved on the device.
 
 ```sh
 ADB=<serial>                               # the same value as fastboot devices
-"$PY" app/scripts/install_rom.py verify-boot --serial "$ADB" --release out/npay-gapps
+adb -s "$ADB" shell getprop ro.lineage.version
 adb -s "$ADB" shell npay-hw identity       # card reader module identity, e.g. NC1-KIS 0010, NC1-KIC 0012
 ```
 
-What `verify-boot` checks:
+Values worth checking and what to expect:
 
 | Value | Expected |
 | --- | --- |
@@ -1071,7 +1070,7 @@ What `verify-boot` checks:
 | `ro.product.cpu.abi` | `arm64-v8a` |
 | `init.svc.npay-reader` | `running` |
 | `getenforce` | `Enforcing` |
-| Google packages (GAPPS) | `com.google.android.gms`, `com.android.vending` and `com.google.android.gsf` all enabled |
+| Google packages (GAPPS) | `pm list packages -s -e` lists `com.google.android.gms`, `com.android.vending` and `com.google.android.gsf` |
 
 ### How the build options apply on the device
 
@@ -1102,7 +1101,7 @@ The "set of options" is a marker joining the screen and keyboard values and a fi
 - The vbmeta you write is the `stock-vbmeta_a.bin` **read from this device**. Never use vbmeta from another device or another version.
 - `fastboot` printing `Failed to fetch first … bytes of super partition` before writing vbmeta is harmless with this bootloader. If `OKAY` follows, it was written. The script ignores only that line when judging failure. If any other `FAILED` appears, do not go on.
 - If a write fails, check the current mode (bootloader or fastbootd) and the last successful command before retrying. From fastbootd, `reboot bootloader` gets you back.
-- `verify-boot` passes on the first boot. fastboot's `OKAY` only means the write finished.
+- The first boot shows the setup wizard or the home screen. fastboot's `OKAY` only means the write finished.
 
 ## Afterwards
 

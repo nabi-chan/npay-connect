@@ -156,8 +156,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(flow.estimate("unlock"), 120)
         flow.state.set("backup_zip", "/x.zip")
         self.assertEqual(flow.estimate("backup"), 60)
-        flow.state.set("install_flashed", "out/x")
-        self.assertEqual(flow.estimate("install"), 300)
+        self.assertEqual(flow.estimate("install"), 600)
 
     def test_next_runs_one_step_without_asking(self):
         """창의 '다음': 단계 하나만 하고 체크포인트의 다음을 그다음 단계로 옮긴다. 진행할지 묻지 않는다."""
@@ -472,11 +471,12 @@ class FlowTest(unittest.TestCase):
         flow.confirm_write = lambda expected, detail: expected
         calls = []
         flow.script = lambda name, *args, **kw: calls.append(args[0]) or (0, "")
-        flow.verify_install = lambda: None
         flow.step_install()
         self.assertEqual(calls, ["preflight", "install"])
         self.assertTrue(any("23.2" in line and "22.2" in line for line in flow.ui.lines))
         self.assertEqual(flow.state.get("installed_lineage"), "23.2")
+        self.assertTrue(flow.installed)  # 부팅 검증 없이 기록이 끝나면 설치로 본다
+        self.assertIn(i18n.t("install.done"), flow.ui.lines)
 
     def test_seven_steps_in_order(self):
         self.assertEqual(core.STEP_NAMES, ["setup", "test", "dump", "unlock", "backup", "build", "install"])
@@ -624,44 +624,6 @@ class FlowTest(unittest.TestCase):
         self.assertNotIn("--ime-apk", seen[0])
         self.assertNotIn("--keyboard-languages", seen[0])
         self.assertTrue(any(i18n.t("build.ime.skipped") == line for line in flow.ui.lines))
-
-    def test_verify_install_follows_adb_option(self):
-        release = self.dir / "out" / "npay-gapps"
-        release.mkdir(parents=True)
-        (release / "manifest.json").write_text(json.dumps({"options": {"adb": "off"}}))
-        flow = self.flow()
-        flow.release = release
-        flow.verify_install()  # 질문 없이 끝나야 한다 (ask_value가 불리면 기본값 "" → 건너뜀이라 질문 수로 본다)
-        self.assertEqual(flow.ui.questions, [])
-        self.assertTrue(any("app.cli install_rom verify-boot" in line for line in flow.ui.lines))
-        (release / "manifest.json").write_text(json.dumps({"options": {"adb": "first-boot"}}))
-        flow = self.flow([""])
-        flow.release = release
-        flow.serial = "CHS0001"
-        with mock.patch.object(flow, "wait_adb", return_value=False) as wait:
-            flow.verify_install()
-        # USB(fastboot와 같은 시리얼)로 먼저 기다리고, 못 찾으면 그때만 IP를 묻는다(빈 답이면 건너뜀).
-        wait.assert_called_once_with("CHS0001")
-        self.assertTrue(any(i18n.t("install.verify.first_boot") in line for line in flow.ui.lines))
-        self.assertEqual(flow.ui.questions, [i18n.t("install.verify.ip")])
-
-    def test_verify_install_over_usb(self):
-        release = self.dir / "out" / "npay-gapps"
-        release.mkdir(parents=True)
-        (release / "manifest.json").write_text(json.dumps({"options": {"adb": "always"}}))
-        flow = self.flow()
-        flow.release = release
-        flow.serial = "CHS0001"
-        ran = []
-        flow.script = lambda name, *args, **kw: ran.append((name, args)) or (0, "")
-        flow.run = lambda argv, **kw: ran.append(("run", tuple(argv))) or (0, "")
-        with mock.patch.object(flow, "wait_adb", return_value=True):
-            flow.verify_install()
-        self.assertEqual(flow.ui.questions, [])  # USB로 찾으면 IP를 묻지 않는다
-        self.assertEqual(ran[0][0], "install_rom")
-        self.assertEqual(ran[0][1][:3], ("verify-boot", "--serial", "CHS0001"))
-        self.assertEqual(ran[1], ("run", ("adb", "-s", "CHS0001", "shell", "npay-hw", "identity")))
-        self.assertTrue(flow.verified)
 
     def test_download_checks_sha256(self):
         source = self.dir / "src.bin"

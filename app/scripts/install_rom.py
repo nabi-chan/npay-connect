@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.i18n import t  # noqa: E402
 from app.progress import Progress, sha256_files  # noqa: E402
-from build_rom import GOOGLE_PACKAGES, PROFILE, REFERENCES, checked_ext4_size, require  # noqa: E402
+from build_rom import PROFILE, REFERENCES, checked_ext4_size, require  # noqa: E402
 
 PRODUCT = "s1551_public_combo"
 SUPER = 9663676416
@@ -273,33 +273,9 @@ def flash(device, action, image, folder, identity, group, confirm):
     print(t("install_rom.flash.rebooted"))
 
 
-def verify_boot(serial, release=None):
-    adb = ["adb", "-s", serial, "shell"]
-    allowed = REFERENCES if release is None else [read_manifest(release)[1]]
-    version = run([*adb, "getprop", "ro.lineage.version"], 8).strip()
-    variant = next((name for name in allowed if REFERENCES[name].lineage_version == version), None)
-    require(variant is not None, t("install_rom.verify.release", version=repr(version)))
-    for prop, expected in [("sys.boot_completed", "1"), ("ro.boot.slot_suffix", "_a"),
-                           ("ro.build.version.sdk", REFERENCES[variant].sdk),
-                           ("ro.build.version.release", REFERENCES[variant].release),
-                           ("ro.product.cpu.abi", "arm64-v8a"),
-                           ("init.svc.npay-reader", "running")]:
-        got = run([*adb, "getprop", prop], 8).strip()
-        require(got == expected, t("install_rom.verify.prop", prop=prop, got=repr(got), expected=repr(expected)))
-    require(run([*adb, "getenforce"], 8).strip() == "Enforcing", t("install_rom.verify.selinux"))
-    if variant.startswith("gapps"):
-        packages = run([*adb, "pm", "list", "packages", "-s", "-e", "--user", "0"], 20)
-        enabled = {line.removeprefix("package:") for line in packages.splitlines() if line.startswith("package:")}
-        missing = sorted(GOOGLE_PACKAGES.keys() - enabled)
-        require(not missing, t("install_rom.verify.google_missing", packages=", ".join(missing)))
-        print(t("install_rom.verify.google_ok", packages=", ".join(GOOGLE_PACKAGES)))
-    print(t("install_rom.verify.ok", release=REFERENCES[variant].release, sdk=REFERENCES[variant].sdk))
-
-
 def main():
     p = argparse.ArgumentParser(description=t("install_rom.help.description"))
-    p.add_argument("action", choices=["plan", "probe", "preflight", "install", "update", "restore",
-                                      "verify-boot"])
+    p.add_argument("action", choices=["plan", "probe", "preflight", "install", "update", "restore"])
     p.add_argument("--serial")
     p.add_argument("--release", type=Path, help=t("install_rom.help.release"))
     p.add_argument("--backups", type=Path)
@@ -314,8 +290,6 @@ def main():
         for k in ("product", "current-slot", "is-userspace", "unlocked", "secure"):
             print(f"{k}={device.var(k)}")
         return
-    if a.action == "verify-boot":
-        return verify_boot(a.serial, a.release)
     require(a.backups, t("install_rom.need_backups"))
     device = Device(a.serial)
     device.bootloader(PRODUCT)

@@ -5,7 +5,7 @@
   "steps.build.title": "ROM 빌드",
   "steps.dump.detail": "BROM으로 eMMC 전체를 읽어 둬요 (약 80분, 읽기 전용)",
   "steps.dump.title": "언락 전 백업",
-  "steps.install.detail": "A 슬롯에 기록하고 부팅을 검증해요",
+  "steps.install.detail": "A 슬롯에 기록하고 재부팅해요",
   "steps.install.title": "ROM 설치",
   "steps.setup.detail": "도구(JDK, Kotlin, adb·fastboot), Python 환경, 운영체제 구성요소, Android SDK",
   "steps.setup.title": "의존성 설치",

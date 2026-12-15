@@ -60,7 +60,7 @@ flowchart TD
     S3 --> S4[4. 부트로더 언락<br>seccfg에 쓰기]
     S4 --> S5[5. 순정 백업<br>복구 파일과 zip]
     S5 --> S6[6. ROM 빌드<br>호스트만]
-    S6 --> S7[7. ROM 설치<br>system_a, vbmeta_a, userdata<br>부팅 검증]
+    S6 --> S7[7. ROM 설치<br>system_a, vbmeta_a, userdata<br>재부팅]
 ```
 
 | 단계 | 기기 상태 | 기기에 쓰는 것 | 걸리는 시간 |
@@ -71,7 +71,7 @@ flowchart TD
 | 4. 부트로더 언락 | Preloader → BROM, 확인은 bootloader | seccfg | 1분 + 확인 |
 | 5. 순정 백업 | 시리얼을 모를 때만 bootloader | 없음 | 10~20분 |
 | 6. ROM 빌드 | 필요 없음 | 없음 | 5분 안팎 |
-| 7. ROM 설치 | bootloader ↔ fastbootd, 검증은 Android | system_a, vbmeta_a, (처음이면) userdata | 10분 안팎 + 초기 설정 |
+| 7. ROM 설치 | bootloader ↔ fastbootd | system_a, vbmeta_a, (처음이면) userdata | 10분 안팎 + 초기 설정 |
 
 설치 도우미도 같은 순서로 진행하고, 단계와 오래 걸리는 작업이 끝날 때마다 `work/run-state.json`에 체크포인트를 남겨요. 창의 '다음'은 체크포인트의 다음 단계 하나만 진행해요. 손으로 할 때는 어디까지 했는지 직접 기록해 두세요.
 
@@ -292,7 +292,7 @@ WORK=work                 # 작업 폴더. git이 무시해요.
 | `app/scripts/stock_backup.py` | USER 사본의 super에서 순정 `system_a`, `lpdump-a.txt`, `device.json`을 만들어요 | 필요 없음 |
 | `app/scripts/build_rom.py` | `templates/`를 빌드 옵션으로 렌더링하고, GSI 복사본에 리더 서비스·정책·기본값·키보드를 넣어 ROM을 만들어요 | 필요 없음 |
 | `app/scripts/ext4img.py` | `build_rom.py`가 쓰는 ext4 편집기 | 필요 없음 |
-| `app/scripts/install_rom.py` | `probe`, `preflight`, `install`, `update`, `restore`, `verify-boot` | bootloader·fastbootd·ADB |
+| `app/scripts/install_rom.py` | `probe`, `preflight`, `install`, `update`, `restore` | bootloader·fastbootd |
 | `app/scripts/build_sdk.py` | 앱에 넣을 Kotlin SDK jar를 만들어요 | 필요 없음 |
 | `app/scripts/build_hwtest.py` | 하드웨어 점검 앱 APK만 만들어요(배포용, ROM과 같은 키) | 필요 없음 |
 
@@ -1047,20 +1047,19 @@ fastboot -s "$SERIAL" reboot
 "$PY" app/scripts/install_rom.py restore --serial "$SERIAL" --backups "$SESSION" --confirm "RESTORE-A:$SERIAL"
 ```
 
-### 첫 부팅과 검증
+### 첫 부팅과 직접 확인
 
-ADB는 USB로 붙어요. 이 보드의 USB-C는 순정 상태로는 Android가 뜬 뒤 호스트 모드라 PC에 보이지 않아요. 그래서 USB 디버깅을 따라 하드웨어 스위치를 바꿔요. 켜지면 장치 모드, 꺼지면 호스트 모드예요(`npay-usb`). 무선 5555는 닫아요. [근거](trial-and-error.md#android가-뜬-뒤)
+설치 도우미는 재부팅을 요청하면 끝나고, 부팅을 ADB로 검증하지 않아요. 기기 화면에 초기 설정이나 홈 화면이 뜨면 설치가 끝난 거예요. 첫 부팅은 몇 분 걸릴 수 있어요. fastboot의 `OKAY`는 쓰기가 끝났다는 뜻일 뿐이니 화면을 꼭 확인해요.
 
-1. USB-C를 연결해 두고 부팅이 끝나기를 기다려요. 시리얼은 fastboot와 같아요.
-2. ADB를 열어요. 기본값(`--adb off`)으로 만든 빌드는 ADB가 닫혀 있어서, 설치 도우미는 부팅 검증을 건너뛰고 아래 명령을 안내해요. 검증하려면 개발자 옵션에서 USB 디버깅을 켜요. 켠 상태는 재부팅해도 유지돼요. `--adb first-boot`면 **설치 직후 이 첫 부팅에서** 검증해요. 다음 부팅에 한 번 닫혀요.
+직접 확인하려면 ADB를 USB로 붙여요. 이 보드의 USB-C는 순정 상태로는 Android가 뜬 뒤 호스트 모드라 PC에 보이지 않아요. 그래서 USB 디버깅을 따라 하드웨어 스위치를 바꿔요. 켜지면 장치 모드, 꺼지면 호스트 모드예요(`npay-usb`). 무선 5555는 닫아요. [근거](trial-and-error.md#android가-뜬-뒤) 기본값(`--adb off`)으로 만든 빌드는 ADB가 닫혀 있으니 개발자 옵션에서 USB 디버깅을 켜요. 켠 상태는 재부팅해도 유지돼요. 23.2는 처음 연결할 때 기기에서 승인해야 해요.
 
 ```sh
 ADB=<시리얼>                                # fastboot devices와 같은 값
-"$PY" app/scripts/install_rom.py verify-boot --serial "$ADB" --release out/npay-gapps
+adb -s "$ADB" shell getprop ro.lineage.version
 adb -s "$ADB" shell npay-hw identity       # 카드 리더 모듈 신원, 예: NC1-KIS 0010, NC1-KIC 0012
 ```
 
-`verify-boot`이 확인하는 값과 기대값이에요.
+확인할 만한 값과 기대값이에요.
 
 | 값 | 기대값 |
 | --- | --- |
@@ -1071,7 +1070,7 @@ adb -s "$ADB" shell npay-hw identity       # 카드 리더 모듈 신원, 예: N
 | `ro.product.cpu.abi` | `arm64-v8a` |
 | `init.svc.npay-reader` | `running` |
 | `getenforce` | `Enforcing` |
-| Google 패키지 (GAPPS판) | `com.google.android.gms`, `com.android.vending`, `com.google.android.gsf`가 모두 활성 |
+| Google 패키지 (GAPPS판) | `pm list packages -s -e`에 `com.google.android.gms`, `com.android.vending`, `com.google.android.gsf`가 모두 있음 |
 
 ### 빌드 옵션이 기기에서 적용되는 방식
 
@@ -1102,7 +1101,7 @@ init은 부팅이 끝날 때(`sys.boot_completed=1`) 6단계에서 빌드 옵션
 - 쓰는 vbmeta는 **이 기기에서 읽은** `stock-vbmeta_a.bin`이에요. 다른 기기나 다른 버전의 vbmeta를 쓰지 마세요.
 - `fastboot`가 vbmeta를 쓰기 전에 `Failed to fetch first … bytes of super partition`을 출력하는 것은 이 bootloader에서 무해해요. 그 뒤 `OKAY`가 나오면 기록된 거예요. 스크립트는 이 줄만 빼고 실패를 판정해요. 다른 `FAILED`가 나오면 다음으로 넘어가지 마세요.
 - 쓰기 도중 실패하면 다시 시도하기 전에 지금 모드(bootloader인지 fastbootd인지)와 마지막으로 성공한 명령을 확인해요. fastbootd에 있으면 `reboot bootloader`로 돌아올 수 있어요.
-- 첫 부팅에서 `verify-boot`가 통과해요. fastboot의 `OKAY`는 쓰기가 끝났다는 뜻일 뿐이에요.
+- 첫 부팅에서 초기 설정이나 홈 화면이 떠요. fastboot의 `OKAY`는 쓰기가 끝났다는 뜻일 뿐이에요.
 
 ## 이후
 

@@ -378,7 +378,7 @@ class PlayOptionTest(unittest.TestCase):
 
     def test_lineage_must_match_base(self):
         ref = build_rom.REFERENCES["gapps-23.2"]
-        self.assertEqual((ref.lineage, ref.sdk, ref.release, ref.mapping), ("23.2", "36", "16", "202504"))
+        self.assertEqual((ref.lineage, ref.mapping), ("23.2", "202504"))
         self.assertEqual(ref.version_prop, "/system/product/etc/build.prop")  # 23.2에서 옮겨 갔다
         with tempfile.TemporaryDirectory() as tmp:
             base = sized_file(ref.size)

@@ -1,5 +1,5 @@
 {
-  "flow.cleanup.build": "{release}의 설치를 확인했어요. 그 외의 이전 빌드 {path}를 지울까요?",
+  "flow.cleanup.build": "{release}를 설치했어요. 그 외의 이전 빌드 {path}를 지울까요?",
   "flow.cleanup.deleted": "지웠어요.",
   "flow.cleanup.session": "세션 폴더 {path}를 지울까요? 검증을 마친 {zip}에 같은 내용이 있어요",
   "flow.cleanup.session_deleted": "지웠어요. 다음에 필요하면 zip을 고르면 풀어서 써요.",

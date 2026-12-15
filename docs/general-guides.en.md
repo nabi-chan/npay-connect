@@ -149,7 +149,7 @@ flowchart TD
 
 - The target terminal and its rated 12 V adapter. The terminal has no battery and runs only on the adapter. You will unplug and replug the adapter several times.
 - A USB-C cable that carries data. Keep the terminal connected to the computer throughout.
-- A Wi-Fi network that both the terminal and the computer can join. It is used for boot verification after install.
+- A Wi-Fi network for the terminal. It is used for the initial setup after the first boot.
 
 ### Computer
 
@@ -267,16 +267,14 @@ The language is saved in `work/settings.json`, and the window has no place to ch
 
 ### Step 7: Install ROM
 
-- **What it does**: reads the state in the bootloader, runs a preflight that compares the hashes of the backup files used for writing and restoring (about 1.7 GB) and of the image (the 31 GB pre-unlock original is only size-checked, and files that passed once are not reread while unchanged), writes with the chosen mode, and reboots. If the build turns ADB on, it verifies the boot over USB ADB.
+- **What it does**: reads the state in the bootloader, runs a preflight that compares the hashes of the backup files used for writing and restoring (about 1.7 GB) and of the image (the 31 GB pre-unlock original is only size-checked, and files that passed once are not reread while unchanged), writes with the chosen mode, and reboots. It does not verify the boot over ADB.
 - **What you do**:
   1. If you have several builds, choose the one to install. The list shows the name, GAPPS/VANILLA, the ADB option, whether the test app is included, and when it was built.
   1. Bring the device into bootloader fastboot (same as step 4) and confirm the serial.
   2. Choose the install mode: `install` for the first time (formats userdata), `update` if this ROM is already installed (keeps data), or `restore` to go back to stock. If the LineageOS version (22.2/23.2) differs from the last build installed, `update` is refused (the signing keys differ, so it cannot boot). If the last install is unknown, it only warns.
   3. Choose Yes in the device-write warning. It cannot be stopped until writing finishes.
   4. Keep USB-C connected and wait for the device to finish booting.
-  5. If the build turns ADB on, verification runs over USB by itself after boot. If the build predates wired ADB and does not show up over USB, you are asked for the device IP (leave it empty to skip and get the command to run later). With the ADB option "First boot after install only", verify **before restarting the device**.
-- A build with ADB off (the default) skips the automatic verification and shows the command to run after you turn on USB debugging in the device's Developer options.
-- Verification checks boot completion, slot A, the Android version and API (16 / 36 for 23.2, 15 / 35 for 22.2), arm64, the LineageOS release, the reader service, SELinux enforcing, and (for GAPPS) the Google packages, and queries the card reader module's identity (`npay-hw identity`).
+  5. Installation is done when the device shows the setup wizard or the home screen. To check by hand, use the commands in [Troubleshooting](troubleshooting.en.md#checking-the-install-by-hand).
 
 When all steps are done, it asks one by one whether to delete the session folder unpacked from a zip, the session folder when a zip exists, and older builds other than the one installed.
 
@@ -292,7 +290,7 @@ For a one-line install, closing the window afterwards deletes the whole program 
 | Play services | GAPPS (included) / VANILLA (not included) | GAPPS | Include if you need the Play Store and Google Play services. The base GSI must be the matching release (GAPPS/VANILLA); otherwise the build stops. Google sign-in and Play Protect certification status have not been checked yet. |
 | Keyboard languages | Any of the 107 languages HeliBoard 4.2 supports | Korean, English (US) | The first one in list order is the layout active at first. If you pick none, HeliBoard is not added and the AOSP keyboard, which has no Korean, remains. |
 | Screen timeout | Default / 1 minute / 10 minutes / 15 minutes / 30 minutes / 1 hour / 6 hours / Never | Never | Never keeps an always-on terminal's screen on. Default is the Android default (1 minute). |
-| Allow ADB | First boot after install only / Always / Off | Off | Off skips the automatic verification after install. The build option only sets the starting state of a new build. "Off" closes ADB once on the first boot of a new build; USB debugging turned on later in Developer options stays on across reboots. "First boot after install only" opens ADB and rooted debugging on the first boot of a new build, closes them once on the next boot, and then leaves them as the user sets them. "Always" opens them on every boot. Use "Always" for development and only on networks you trust. Choosing it asks once more with a warning. |
+| Allow ADB | First boot after install only / Always / Off | Off | The build option only sets the starting state of a new build. "Off" closes ADB once on the first boot of a new build; USB debugging turned on later in Developer options stays on across reboots. "First boot after install only" opens ADB and rooted debugging on the first boot of a new build, closes them once on the next boot, and then leaves them as the user sets them. "Always" opens them on every boot. Use "Always" for development and only on networks you trust. Choosing it asks once more with a warning. |
 | System language | Korean / English | Korean | The language on first start. A device you `update` keeps the language its user chose. |
 | First-boot setup | As is / Skip | As is | With Skip: on the first start after install or reset, the setup wizards (Google, LineageOS) are marked done and turned off, so the home screen comes up without a network or account. App crash reports, always-on Wi-Fi and Bluetooth scanning, backup, LineageOS statistics and Play Protect app scanning are turned off, and Google usage and diagnostics and location accuracy, which the wizard would ask consent for, stay unconsented. The default time zone is Asia/Seoul. The user can turn them back on in Settings later. |
 

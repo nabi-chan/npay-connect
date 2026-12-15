@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import secrets
 import shutil
 import struct

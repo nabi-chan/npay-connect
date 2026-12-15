@@ -119,40 +119,8 @@ class Runner:
             responder=None, capture=False, cwd=None, kind="command"):
         """명령을 실행하며 출력을 화면에 넘긴다. label이 있으면 진행도와 남은 시간을 계산해 알린다.
         출력은 리더 스레드가 큐로 넘긴다(Windows 파이프에는 select를 쓸 수 없다)."""
-        argv = [str(a) for a in argv]
-        password = None
-        if sudo:
-            prefix, password = self.sudo_prefix(sudo)
-            argv = prefix + argv
-        use_stdin = password is not None or responder is not None
-        proc = subprocess.Popen(
-            argv, cwd=cwd or ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            # 하위 Python 스크립트의 출력과 파일 기본 인코딩을 UTF-8로 맞춘다(한국어 Windows 기본은 cp949라
-            # 출력이 깨지고, 인코딩을 안 적은 파일 읽기는 죽는다). 출력은 아래에서 UTF-8로 읽는다.
-            env=dict(os.environ, NPAY_PROGRESS="1", PYTHONUTF8="1"),
-            stdin=subprocess.PIPE if use_stdin else (None if self.ui.is_tty else subprocess.DEVNULL),
-            start_new_session=not self.ui.is_tty and not IS_WIN,
-            creationflags=0 if self.ui.is_tty else NO_WINDOW)
-        if password is not None:
-            proc.stdin.write((password + "\n").encode())
-            proc.stdin.flush()
-        if use_stdin and responder is None:
-            proc.stdin.close()
-        chunks = queue.Queue()
-
-        def reader():
-            try:
-                while True:
-                    data = proc.stdout.read1(65536)
-                    if not data:
-                        break
-                    chunks.put(data)
-            except (OSError, ValueError):  # 멈출 때 파이프가 먼저 닫힌다.
-                pass
-            finally:
-                chunks.put(None)
-
-        threading.Thread(target=reader, daemon=True).start()
+        proc = self._spawn(argv, sudo, responder, cwd)
+        chunks = self._read_output(proc)
         self.ui.busy(cancellable)
         if label:
             self.ui.task_start(label, expect, kind)
@@ -211,6 +179,49 @@ class Runner:
             if label:
                 self.ui.task_done(label, time.monotonic() - t0, ok)
         return rc, "".join(captured)
+
+    def _spawn(self, argv, sudo, responder, cwd):
+        """명령을 띄운다. sudo면 암호를 stdin으로 먼저 넘기고, 답할 것(responder)이 없으면 stdin을 닫는다."""
+        argv = [str(a) for a in argv]
+        password = None
+        if sudo:
+            prefix, password = self.sudo_prefix(sudo)
+            argv = prefix + argv
+        use_stdin = password is not None or responder is not None
+        proc = subprocess.Popen(
+            argv, cwd=cwd or ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            # 하위 Python 스크립트의 출력과 파일 기본 인코딩을 UTF-8로 맞춘다(한국어 Windows 기본은 cp949라
+            # 출력이 깨지고, 인코딩을 안 적은 파일 읽기는 죽는다). 출력은 run에서 UTF-8로 읽는다.
+            env=dict(os.environ, NPAY_PROGRESS="1", PYTHONUTF8="1"),
+            stdin=subprocess.PIPE if use_stdin else (None if self.ui.is_tty else subprocess.DEVNULL),
+            start_new_session=not self.ui.is_tty and not IS_WIN,
+            creationflags=0 if self.ui.is_tty else NO_WINDOW)
+        if password is not None:
+            proc.stdin.write((password + "\n").encode())
+            proc.stdin.flush()
+        if use_stdin and responder is None:
+            proc.stdin.close()
+        return proc
+
+    @staticmethod
+    def _read_output(proc):
+        """자식의 출력을 리더 스레드가 조각째 큐에 넣는다. 끝나면 None을 넣는다."""
+        chunks = queue.Queue()
+
+        def reader():
+            try:
+                while True:
+                    data = proc.stdout.read1(65536)
+                    if not data:
+                        break
+                    chunks.put(data)
+            except (OSError, ValueError):  # 멈출 때 파이프가 먼저 닫힌다.
+                pass
+            finally:
+                chunks.put(None)
+
+        threading.Thread(target=reader, daemon=True).start()
+        return chunks
 
     @staticmethod
     def _take_progress(progress, text):

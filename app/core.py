@@ -422,13 +422,7 @@ class Flow(Runner, SetupTools):
         self.pick_session()
         s = self.session
         if self.state.get("unlock_backup") == "started" and not has_all(s, BROM_FILES + ["SHA256SUMS"]):
-            # 백업은 이어 받을 수 없다. 아직 언락 전이므로 지우고 다시 읽어도 잃는 것이 없다.
-            left = [f"{n} ({fmt_bytes((s / n).stat().st_size)})" for n in BROM_FILES if (s / n).exists()]
-            self.ui.warn(t("dump.partial.warn", files=", ".join(left)))
-            if not self.ui.ask(t("dump.partial.ask"), True):
-                raise Abort(t("dump.partial.abort"))
-            for n in BROM_FILES + SKIP_PARTS:
-                (s / n).unlink(missing_ok=True)
+            self.discard_partial_dump(s)
 
         if has_all(s, BROM_FILES):
             self.ui.say(t("dump.exists"))
@@ -436,40 +430,57 @@ class Flow(Runner, SetupTools):
         else:
             if has_any(s, BROM_FILES):
                 raise Abort(t("dump.some_files", path=s))
-            if self.state.get("unlock_probe"):
-                self.ui.say(t("dump.probe.done_before"))
-            else:
-                self.ui.say(t("dump.probe.explain"))
-                self.ui.notice(t("dump.probe.notice"))
-                while self.script("brom_unlock", "probe", "--session", s, label=t("dump.probe.label"), expect=90,
-                                  sudo="mac")[0]:
-                    self.ui.notice(t("dump.probe.retry_notice"))
-                    if not self.ui.ask(t("dump.probe.retry"), True):
-                        raise Abort(t("dump.probe.failed"))
-                self.state.set("unlock_probe", True)
-            skip = self.ask_backup_scope()
-            self.ui.say(t("dump.skip_backup.explain" if skip else "dump.backup.explain"))
-            self.ui.notice(t("dump.skip_backup.notice" if skip else "dump.backup.notice"))
-            self.need_space(s, 32, t("dump.backup.purpose"))
-            if not self.ui.ask(t("dump.backup.ask"), True):
-                raise Abort(t("dump.backup.declined"))
-            self.state.set("unlock_backup", "started")
-            marker = s / SKIP_MARKER
-
-            def total():
-                # userdata를 빼면 brom_unlock이 GPT를 읽고 쓴 표시 파일의 오프셋까지가 앞부분이다.
-                # 희소 파일이 안 되는 디스크는 그 뒤 0 채우기까지 파일이 USER 전체 크기로 자라므로 끝을 USER 전체로 둔다.
-                try:
-                    skipped = json.loads(marker.read_text(encoding="utf-8"))
-                    return skipped["offset"] if skipped.get("sparse", True) else USER_BYTES
-                except (OSError, ValueError, KeyError):
-                    return USER_BYTES
-            self.must(self.script("brom_unlock", "backup", "--session", s, *(["--skip-userdata"] if skip else []),
-                                  label=t("dump.backup.label"), expect=1800 if skip else 5100,
-                                  watch=s / "emmc_user_full.bin", total=total if skip else USER_BYTES, sudo="mac"),
-                      t("dump.backup.failed"))
+            self.probe_brom(s)
+            self.backup_brom(s)
         self.write_sums()
         self.state.set("unlock_backup", "done")
+
+    def discard_partial_dump(self, s):
+        """중간에 끊긴 언락 전 백업을 지운다. 백업은 이어 받을 수 없고, 아직 언락 전이므로 지우고 다시 읽어도 잃는 것이 없다."""
+        left = [f"{n} ({fmt_bytes((s / n).stat().st_size)})" for n in BROM_FILES if (s / n).exists()]
+        self.ui.warn(t("dump.partial.warn", files=", ".join(left)))
+        if not self.ui.ask(t("dump.partial.ask"), True):
+            raise Abort(t("dump.partial.abort"))
+        for n in BROM_FILES + SKIP_PARTS:
+            (s / n).unlink(missing_ok=True)
+
+    def probe_brom(self, s):
+        """BROM으로 들어가 기기를 확인한다(probe). 한 번 성공하면 체크포인트에 남겨 다시 하지 않는다."""
+        if self.state.get("unlock_probe"):
+            self.ui.say(t("dump.probe.done_before"))
+            return
+        self.ui.say(t("dump.probe.explain"))
+        self.ui.notice(t("dump.probe.notice"))
+        while self.script("brom_unlock", "probe", "--session", s, label=t("dump.probe.label"), expect=90,
+                          sudo="mac")[0]:
+            self.ui.notice(t("dump.probe.retry_notice"))
+            if not self.ui.ask(t("dump.probe.retry"), True):
+                raise Abort(t("dump.probe.failed"))
+        self.state.set("unlock_probe", True)
+
+    def backup_brom(self, s):
+        """백업 범위를 묻고 BROM에서 eMMC를 읽어 언락 전 백업을 만든다."""
+        skip = self.ask_backup_scope()
+        self.ui.say(t("dump.skip_backup.explain" if skip else "dump.backup.explain"))
+        self.ui.notice(t("dump.skip_backup.notice" if skip else "dump.backup.notice"))
+        self.need_space(s, 32, t("dump.backup.purpose"))
+        if not self.ui.ask(t("dump.backup.ask"), True):
+            raise Abort(t("dump.backup.declined"))
+        self.state.set("unlock_backup", "started")
+        marker = s / SKIP_MARKER
+
+        def total():
+            # userdata를 빼면 brom_unlock이 GPT를 읽고 쓴 표시 파일의 오프셋까지가 앞부분이다.
+            # 희소 파일이 안 되는 디스크는 그 뒤 0 채우기까지 파일이 USER 전체 크기로 자라므로 끝을 USER 전체로 둔다.
+            try:
+                skipped = json.loads(marker.read_text(encoding="utf-8"))
+                return skipped["offset"] if skipped.get("sparse", True) else USER_BYTES
+            except (OSError, ValueError, KeyError):
+                return USER_BYTES
+        self.must(self.script("brom_unlock", "backup", "--session", s, *(["--skip-userdata"] if skip else []),
+                              label=t("dump.backup.label"), expect=1800 if skip else 5100,
+                              watch=s / "emmc_user_full.bin", total=total if skip else USER_BYTES, sudo="mac"),
+                  t("dump.backup.failed"))
 
     # ------------------------------------------------------------ 4. 언락
 
@@ -685,13 +696,8 @@ class Flow(Runner, SetupTools):
         self.state.set("build_options", chosen)
         return chosen
 
-    def step_build(self):
-        rows = archive.releases(self.out_root())
-        if rows:
-            self.ui.say(t("build.existing", releases="; ".join(self.release_label(*r) for r in rows)))
-            if not self.ui.ask(t("build.rebuild.ask"), False):
-                self.pick_release(ask=True)
-                return
+    def build_tools(self):
+        """빌드에 쓸 도구(NDK, android.jar, d8, kotlinc, java, e2fsck)를 찾는다. 빠졌으면 1단계 설치를 다시 돌린다."""
         env.refresh()
         tc = env.find_toolchain()
         check_fs = not IS_WIN  # Windows는 e2fsck 없이 ext4img의 자체 검사만 한다.
@@ -700,20 +706,34 @@ class Flow(Runner, SetupTools):
             if not self.setup():
                 raise Abort(t("build.tools_abort"))
             tc = env.find_toolchain()
+        return tc
+
+    def pick_ime(self, langs):
+        """이미지에 넣을 HeliBoard APK. 키보드 언어가 없거나 받기를 거절하면 None이다."""
+        if not langs:
+            self.ui.warn(t("build.ime.no_language"))
+            return None
+        ime = folders.IME_APK if folders.IME_APK.exists() else None
+        if not ime and self.ui.ask(t("build.ime.ask"), True):
+            self.download(IME_URL, folders.IME_APK)
+            ime = folders.IME_APK
+        if not ime:
+            self.ui.warn(t("build.ime.skipped"))
+        return ime
+
+    def step_build(self):
+        rows = archive.releases(self.out_root())
+        if rows:
+            self.ui.say(t("build.existing", releases="; ".join(self.release_label(*r) for r in rows)))
+            if not self.ui.ask(t("build.rebuild.ask"), False):
+                self.pick_release(ask=True)
+                return
+        tc = self.build_tools()
         opts = self.ask_build_options()
         lineage = opts.get("lineage", LINEAGE_DEFAULT)
         base, extracted = self.pick_base(opts["play"], lineage)
         langs = opts["keyboard-languages"]
-        ime = None
-        if langs:
-            ime = folders.IME_APK if folders.IME_APK.exists() else None
-            if not ime and self.ui.ask(t("build.ime.ask"), True):
-                self.download(IME_URL, folders.IME_APK)
-                ime = folders.IME_APK
-            if not ime:
-                self.ui.warn(t("build.ime.skipped"))
-        else:
-            self.ui.warn(t("build.ime.no_language"))
+        ime = self.pick_ime(langs)
         out = self.out_root() / self.ask_build_name(opts["play"], lineage)
         self.out_root().mkdir(parents=True, exist_ok=True)
         self.need_space(self.out_root(), 8, t("build.space.purpose"))
@@ -809,6 +829,23 @@ class Flow(Runner, SetupTools):
         self.state.set("install_verified", True)
         self.verified = True
 
+    def ask_install_action(self, lineage):
+        """업데이트(userdata 유지), 새로 설치, 순정 복구 중 하나를 고른다. 설치된 LineageOS 버전과 다르면 업데이트는 다시 고르게 한다."""
+        installed = self.state.get("installed_lineage")
+        while True:
+            choice = self.ui.choose(t("install.action.question"), [
+                t("install.action.update"), t("install.action.install"), t("install.action.restore")])
+            action = ["update", "install", "restore"][choice]
+            if action != "update":
+                return action
+            # 22.2와 23.2는 플랫폼 서명 키가 달라 userdata를 남긴 채 바꾸면 부팅하지 못한다.
+            if installed and installed != lineage:
+                self.ui.warn(t("install.update.lineage_changed", installed=installed, lineage=lineage))
+                continue
+            if not installed:
+                self.ui.warn(t("install.update.lineage_unknown", lineage=lineage))
+            return action
+
     def step_install(self):
         self.pick_session()
         s = self.session
@@ -830,20 +867,7 @@ class Flow(Runner, SetupTools):
         self.must(self.script("install_rom", "preflight", "--serial", self.serial, "--backups", s, "--release",
                               self.release, label=t("install.preflight.label"), expect=240), t("install.preflight.failed"))
         lineage = release_lineage(self.release_manifest())
-        installed = self.state.get("installed_lineage")
-        while True:
-            choice = self.ui.choose(t("install.action.question"), [
-                t("install.action.update"), t("install.action.install"), t("install.action.restore")])
-            action = ["update", "install", "restore"][choice]
-            if action != "update":
-                break
-            # 22.2와 23.2는 플랫폼 서명 키가 달라 userdata를 남긴 채 바꾸면 부팅하지 못한다.
-            if installed and installed != lineage:
-                self.ui.warn(t("install.update.lineage_changed", installed=installed, lineage=lineage))
-                continue
-            if not installed:
-                self.ui.warn(t("install.update.lineage_unknown", lineage=lineage))
-            break
+        action = self.ask_install_action(lineage)
         expected = {"update": "KEEP-USERDATA:", "install": "ERASE-USERDATA:", "restore": "RESTORE-A:"}[action] + self.serial
         typed = self.confirm_write(expected, t(f"install.detail.{action}"))
         self.state.set("install_action", action)

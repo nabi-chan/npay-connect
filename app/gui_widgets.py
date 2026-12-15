@@ -1,4 +1,5 @@
-"""창의 작은 부품: 임시 폴더 경로 링크, 줄바꿈 라벨, 기록 칸, 버튼, 드롭다운, 단계 목록 그리기, '지금 할 일' 패널."""
+"""창의 작은 부품: 임시 폴더 경로 링크, 줄바꿈 라벨, 기록 칸, 버튼, 드롭다운, 단계 목록 그리기, 'ROM 빌드' 메뉴,
+'지금 할 일' 패널."""
 import html
 import os
 import re
@@ -8,12 +9,12 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen, QTextCharFormat
 from PySide6.QtWidgets import (
-    QComboBox, QDialogButtonBox, QFrame, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
+    QCheckBox, QComboBox, QFrame, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
     QStyledItemDelegate, QVBoxLayout,
 )
 
 from . import core
-from .gui_theme import SIZE_BODY, SIZE_LEAD, SIZE_SMALL, TOKENS, paint_step_icon, paint_warning, ui_font
+from .gui_theme import SIZE_BODY, SIZE_LEAD, SIZE_SMALL, TOKENS, paint_alert, paint_step_icon, ui_font
 from .i18n import t
 
 # 단계 목록(QListWidget) 항목의 데이터 역할. StepDelegate가 읽고 MainWindow가 쓴다.
@@ -66,7 +67,7 @@ def linked_html(text):
     out = []
     for shown, path in split_temp_paths(text):
         shown = html.escape(shown).replace("\n", "<br>")
-        out.append(f'<a href="{html.escape(path)}" style="color:{TOKENS["blue"]}">{shown}</a>' if path else shown)
+        out.append(f'<a href="{html.escape(path)}" style="color:{TOKENS["green"]}">{shown}</a>' if path else shown)
     return "".join(out)
 
 
@@ -116,13 +117,13 @@ class LogView(QPlainTextEdit):
 
 
 def insert_linked(cursor, text, fmt):
-    """기록에 text를 쓴다. 임시 폴더 경로는 <임시 폴더> 링크(파랑 밑줄)로 쓴다."""
+    """기록에 text를 쓴다. 임시 폴더 경로는 <임시 폴더> 링크(초록 밑줄)로 쓴다."""
     for shown, path in split_temp_paths(text):
         if path:
             link = QTextCharFormat(fmt)
             link.setAnchor(True)
             link.setAnchorHref(path)
-            link.setForeground(QColor(TOKENS["blue"]))
+            link.setForeground(QColor(TOKENS["green"]))
             link.setFontUnderline(True)
             cursor.insertText(shown, link)
         else:
@@ -190,16 +191,54 @@ def dialog_button(button):
     return button
 
 
-def style_buttons(box, ok_text, ok_kind="primary", cancel_text=None):
-    ok = box.button(QDialogButtonBox.Ok)
-    ok.setText(ok_text)
-    ok.setObjectName(ok_kind)
-    cancel = box.button(QDialogButtonBox.Cancel)
-    if cancel:
-        cancel.setText(cancel_text or t("common.stop"))
-    for b in box.buttons():
-        dialog_button(b)
-    return ok
+class CheckBox(QCheckBox):
+    """체크박스. Fusion의 체크 상자는 다크 테마에서 테두리가 묻혀 상자와 체크를 직접 그린다(체크 목록과 같은 모양)."""
+
+    BOX = 16
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        return QSize(self.BOX + 10 + fm.horizontalAdvance(self.text()) + 4, max(38, fm.height()))
+
+    def minimumSizeHint(self):
+        return QSize(self.BOX + 10, 38)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        tk = TOKENS
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(1, (self.height() - self.BOX) / 2, self.BOX, self.BOX)
+        if self.isChecked():
+            p.setPen(QPen(QColor(tk["green"]), 1.5))
+            p.setBrush(QColor(tk["green"]))
+            p.drawRoundedRect(box, 4, 4)
+            p.setPen(QPen(QColor(tk["on_green"]), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            path = QPainterPath(QPointF(box.left() + 4, box.top() + 8.5))
+            path.lineTo(box.left() + 7, box.top() + 11.5)
+            path.lineTo(box.left() + 12, box.top() + 5)
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+        else:
+            p.setPen(QPen(QColor(tk["edge"]), 1.5))
+            p.setBrush(QColor(tk["panel"]))
+            p.drawRoundedRect(box.adjusted(0.75, 0.75, -0.75, -0.75), 4, 4)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(tk["green"]), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box.adjusted(-2.5, -2.5, 2.5, 2.5), 6, 6)
+        p.setPen(QColor(tk["ink"] if self.isEnabled() else tk["faint"]))
+        p.setFont(self.font())
+        text = QRectF(box.right() + 10, 0, self.width() - box.right() - 10, self.height())
+        p.drawText(text, Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.text(), Qt.ElideRight, int(text.width())))
+        p.end()
 
 
 class Combo(QComboBox):
@@ -233,14 +272,17 @@ def state_label(state):
 
 class StepDelegate(QStyledItemDelegate):
     """단계 한 줄: 상태 아이콘, 번호, 제목. 설명은 툴팁으로만 보인다. 고르는 목록이 아니라 선택·호버 표시가 없다.
+    지금 단계는 연녹색 알약 바탕에 녹색 굵은 제목이다('ROM 빌드' 메뉴를 보는 동안(menu)은 알약을 그리지 않는다).
     색만으로 상태를 알리지 않도록 아이콘 모양과 제목 굵기를 다르게 하고, 실패·건너뜀은 글자도 쓴다."""
 
-    HEIGHT = 40
+    HEIGHT = 50  # 한 줄 높이. 알약은 PILL 높이로 가운데에 그린다.
+    PILL = 40
     ICON = 18  # 상태 아이콘 지름
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.level = 1.0  # 진행 중 LED의 밝기(0~1). 창의 타이머가 바꾼다.
+        self.menu = False  # 'ROM 빌드' 메뉴를 보는 중
 
     def sizeHint(self, option, index):
         return QSize(max(option.rect.width(), 160), self.HEIGHT)
@@ -248,50 +290,117 @@ class StepDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         tk = TOKENS
         state = index.data(STATE_ROLE) or "pending"
-        current = bool(index.data(CURRENT_ROLE))
+        current = bool(index.data(CURRENT_ROLE)) and not self.menu
         step = index.data(STEP_ROLE)
         number = index.data(NUMBER_ROLE) or 0
 
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(option.rect).adjusted(0, 2, 0, -2)
+        pad = (self.HEIGHT - self.PILL) / 2
+        r = QRectF(option.rect).adjusted(0, pad, 0, -pad)
+        if current:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(tk["green_soft"]))
+            painter.drawRoundedRect(r, 8, 8)
         icon = QRectF(r.left() + 10, r.center().y() - self.ICON / 2, self.ICON, self.ICON)
         paint_step_icon(painter, icon, state, self.level if state == "running" else 1.0)
 
-        painter.setFont(ui_font(SIZE_BODY))
-        painter.setPen(QColor(tk["muted"]))
-        num = QRectF(icon.right() + 12, r.top(), 16, r.height())
-        painter.drawText(num, Qt.AlignLeft | Qt.AlignVCenter, str(number))
+        painter.setFont(ui_font(SIZE_SMALL, QFont.Bold if current else QFont.Normal))
+        painter.setPen(QColor(tk["green"] if current else tk["faint"]))
+        num = QRectF(icon.right() + 12, r.top(), 14, r.height())
+        painter.drawText(num, Qt.AlignRight | Qt.AlignVCenter, str(number))
 
-        # 진행·다음 단계는 굵은 제목과 파란 LED로 알리므로, 상태 글자는 실패와 건너뜀에만 쓴다.
+        # 진행·다음 단계는 알약과 녹색 아이콘으로 알리므로, 상태 글자는 실패와 건너뜀에만 쓴다.
         right = r.right() - 12
         word = state_label(state) if state in ("failed", "skipped") else ""
         if word:
             painter.setFont(ui_font(SIZE_SMALL))
+            painter.setPen(QColor(tk["muted"]))
             w = painter.fontMetrics().horizontalAdvance(word)
             painter.drawText(QRectF(right - w, r.top(), w, r.height()), Qt.AlignRight | Qt.AlignVCenter, word)
             right -= w + 8
 
-        left = num.right() + 4
+        left = num.right() + 12
         width = max(right - left, 10)
-        painter.setFont(ui_font(SIZE_BODY, QFont.Bold if current else QFont.Normal))
-        painter.setPen(QColor(tk["muted"] if state == "skipped" else tk["ink"]))
+        painter.setFont(ui_font(SIZE_BODY, QFont.Bold if current else QFont.Medium))
+        color = tk["green"] if current else tk["ink"] if state in ("done", "running", "failed") else tk["muted"]
+        painter.setPen(QColor(color))
         title = painter.fontMetrics().elidedText(core.step_title(step), Qt.ElideRight, int(width))
         painter.drawText(QRectF(left, r.top(), width, r.height()), Qt.AlignLeft | Qt.AlignVCenter, title)
         painter.restore()
+
+
+class RailMenu(QPushButton):
+    """레일 맨 아래의 'ROM 빌드' 메뉴(켜고 끄는 버튼). 왼쪽 목록 표시, 글자, 오른쪽에 만든 빌드 수 배지.
+    켜져 있으면 연녹색 알약에 녹색 글자다. 테마가 바뀌어도 맞도록 직접 그린다."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setObjectName("railMenu")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(40)
+        self.count = 0
+
+    def set_count(self, count):
+        self.count = count
+        self.update()
+
+    def paintEvent(self, event):
+        tk = TOKENS
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        on, enabled = self.isChecked(), self.isEnabled()
+        if on or (enabled and self.underMouse()):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(tk["green_soft" if on else "hover"]))
+            p.drawRoundedRect(r, 8, 8)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(tk["green"]), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 7, 7)
+        color = QColor(tk["faint"] if not enabled else tk["green"] if on else tk["muted"])
+        # 목록 표시: 둥근 네모 안에 가로줄 셋
+        g = QRectF(10.75, r.center().y() - 8.25, 16.5, 16.5)
+        p.setPen(QPen(color, 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(g, 4.5, 4.5)
+        for dy in (-4, 0, 4):
+            y = g.center().y() + dy
+            p.drawLine(QPointF(g.left() + 4, y), QPointF(g.right() - 4, y))
+        # 배지
+        right = r.right() - 10
+        if self.count or on:
+            p.setFont(ui_font(SIZE_SMALL, QFont.Bold))
+            text = str(self.count)
+            w = max(p.fontMetrics().horizontalAdvance(text) + 16, 22)
+            badge = QRectF(right - w, r.center().y() - 10, w, 20)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(tk["panel" if on else "sunken"]))
+            p.drawRoundedRect(badge, 10, 10)
+            p.setPen(QColor(tk["green"] if on and enabled else tk["muted"]))
+            p.drawText(badge, Qt.AlignCenter, text)
+            right = badge.left() - 8
+        p.setFont(ui_font(SIZE_BODY, QFont.Bold if on else QFont.Medium))
+        p.setPen(color if on or not enabled else QColor(tk["muted"]))
+        left = g.right() + 12
+        p.drawText(QRectF(left, r.top(), right - left, r.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.text(), Qt.ElideRight, int(right - left)))
+        p.end()
 
 
 class NoticePanel(QFrame):
     """'지금 할 일' 패널. 연한 앰버 바탕(10px 모서리)에 왼쪽 위 경고 아이콘, 작은 제목, 본문을 둔다.
     아이콘은 테마가 바뀌어도 맞도록 직접 그리고, 제목 줄의 세로 가운데에 맞춘다."""
 
-    ICON, PAD, GAP = 18, 18, 10
+    ICON, PAD, GAP = 20, 16, 12
 
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(self.PAD + self.ICON + self.GAP, 14, 22, 16)
-        lay.setSpacing(4)
+        lay.setContentsMargins(self.PAD + self.ICON + self.GAP, 14, 18, 16)
+        lay.setSpacing(3)
         self.title = named_label("noticeTitle")
         lay.addWidget(self.title)
         self.text = wrap_label("", "noticeText")
@@ -306,5 +415,5 @@ class NoticePanel(QFrame):
         p.fillPath(shape, QColor(TOKENS["amber_soft"]))
         y = self.title.geometry().center().y() - self.ICON / 2
         p.translate(self.PAD, y)
-        paint_warning(p, self.ICON, "amber")
+        paint_alert(p, self.ICON, "amber", "panel")
         p.end()

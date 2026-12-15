@@ -3,18 +3,20 @@
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QButtonGroup, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QRadioButton, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from .gui_theme import TOKENS, message_pixmap
-from .gui_widgets import Combo, dialog_button, make_button, named_label, shorten_temp_paths, style_buttons, wrap_label
+from .gui_widgets import CheckBox, Combo, dialog_button, make_button, named_label, shorten_temp_paths, wrap_label
 from .i18n import t
 
 
-def yes_no_buttons():
-    """예/아니요 질문의 버튼 줄. 문구가 언어를 따르므로 부를 때마다 만든다."""
-    return [("yes", t("common.yes")), ("no", t("common.no"))]
+def yes_no_buttons(labels=None, danger=False):
+    """예/아니요 질문의 버튼 줄. 왼쪽 '아니요', 오른쪽 '예'. 문구가 언어를 따르므로 부를 때마다 만든다.
+    labels=(예, 아니요)면 그 글을 쓰고, 위험 질문(기기에 쓰기 등)의 '예'는 '진행하기'다."""
+    yes, no = labels or (t("common.proceed") if danger else t("common.yes"), t("common.no"))
+    return [("no", no), ("yes", yes)]
 
 
 class BaseDialog(QDialog):
@@ -26,18 +28,23 @@ class BaseDialog(QDialog):
         self.layout_.setContentsMargins(24, 24, 24, 20)
         self.layout_.setSpacing(12)
 
-    def add_buttons(self, box):
-        """아래 버튼 줄. 내용과 8px 더 띄우고 오른쪽에 모은다."""
-        self.layout_.addSpacing(8)
-        self.layout_.addWidget(box)
-
     def add_ok_cancel(self, cancel_text=None):
-        """'확인'(초록)과 '멈춤'(cancel_text로 바꿀 수 있다) 버튼 줄을 붙이고 '확인' 버튼을 돌려준다."""
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        ok = style_buttons(box, t("common.ok"), cancel_text=cancel_text)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        self.add_buttons(box)
+        """오른쪽 아래 버튼 줄: 왼쪽 '멈춤'(cancel_text로 바꿀 수 있다), 오른쪽 '확인'(초록, 기본). '확인' 버튼을 돌려준다.
+        운영체제마다 순서가 바뀌지 않게 QDialogButtonBox 대신 직접 놓는다."""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch(1)
+        self.cancel_button = dialog_button(make_button(cancel_text or t("common.stop")))
+        self.cancel_button.setAutoDefault(False)
+        self.cancel_button.clicked.connect(self.reject)
+        ok = dialog_button(make_button(t("common.ok"), "primary"))
+        ok.setAutoDefault(False)
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        row.addWidget(self.cancel_button)
+        row.addWidget(ok)
+        self.layout_.addSpacing(8)
+        self.layout_.addLayout(row)
         return ok
 
 
@@ -81,23 +88,27 @@ class MessageDialog(BaseDialog):
         return head
 
     def _add_choice_buttons(self, buttons, default):
-        """버튼 줄. 기본 버튼은 초록(primary)이고 포커스를 받는다. danger면 '예'를 빨간 외곽선으로 둔다."""
-        box = QDialogButtonBox()
-        roles = {"yes": QDialogButtonBox.YesRole, "no": QDialogButtonBox.NoRole}
+        """버튼 줄. buttons 순서대로 오른쪽에 모은다(운영체제마다 순서가 바뀌지 않게 직접 놓는다).
+        기본 버튼이 포커스와 Enter를 받는다. danger면 '예'(진행하기)가 빨간 면이고 기본(아니요)은 회색 면,
+        아니면 기본 버튼이 초록(primary)이다."""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch(1)
         self.buttons = {}
         for name, label in buttons:
-            button = dialog_button(box.addButton(label, roles.get(name, QDialogButtonBox.AcceptRole)))
-            button.clicked.connect(lambda _=False, n=name: self._pick(n))
-            self.buttons[name] = button
-        for name, button in self.buttons.items():
+            button = dialog_button(make_button(label))
             button.setAutoDefault(False)
-            if name == default:
+            button.clicked.connect(lambda _=False, n=name: self._pick(n))
+            if self.kind == "danger" and name == "yes":
+                button.setObjectName("dangerSolid")
+            elif name == default and self.kind != "danger":
                 button.setObjectName("primary")
-            elif self.kind == "danger" and name == "yes":
-                button.setObjectName("danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
+            self.buttons[name] = button
+            row.addWidget(button)
         self.buttons[default].setDefault(True)
         self.buttons[default].setFocus()
-        self.add_buttons(box)
+        self.layout_.addSpacing(8)
+        self.layout_.addLayout(row)
 
     def default_button(self):
         return next(b for b in self.buttons.values() if b.isDefault())
@@ -113,23 +124,44 @@ class MessageDialog(BaseDialog):
 
 
 class ChoiceRow(QFrame):
-    """줄바꿈되는 선택지 한 줄. 줄 어디를 눌러도 라디오가 눌린다. 라디오가 키보드 포커스를 받는다."""
+    """줄바꿈되는 선택지 한 줄. 줄 어디를 눌러도 라디오가 눌린다. 라디오가 키보드 포커스를 받는다.
+    text에 줄바꿈이 있으면 첫 줄은 굵은 제목, 나머지는 그 아래 흐린 작은 글(choiceMeta)이다.
+    name은 QSS 선택자(choice, 시작 화면의 mode), align은 라디오의 세로 위치다."""
 
-    def __init__(self, text):
+    def __init__(self, text, name="choice", align=Qt.AlignVCenter):
         super().__init__()
-        self.setObjectName("choice")
+        self.setObjectName(name)
         self.setCursor(Qt.PointingHandCursor)
         row = QHBoxLayout(self)
-        row.setContentsMargins(12, 10, 12, 10)
-        row.setSpacing(10)
+        row.setContentsMargins(14, 12, 14, 12)
+        row.setSpacing(12)
         self.radio = QRadioButton()
-        self.radio.setAccessibleName(text)
-        self.label = QLabel(text)
+        self.label = QLabel()
         self.label.setWordWrap(True)
-        row.addWidget(self.radio, 0, Qt.AlignTop)
-        row.addWidget(self.label, 1)
+        self.meta = named_label("choiceMeta")
+        self.meta.setWordWrap(True)
+        texts = QVBoxLayout()
+        texts.setContentsMargins(0, 0, 0, 0)
+        texts.setSpacing(2)
+        texts.addWidget(self.label)
+        texts.addWidget(self.meta)
+        if align & Qt.AlignTop:  # 옆 카드가 더 높아도 글이 위에 붙어 있게
+            texts.addStretch(1)
+        row.addWidget(self.radio, 0, align)
+        row.addLayout(texts, 1)
+        self.set_text(text)
         self.radio.toggled.connect(lambda on: self._mark("checked", on))
         self.radio.installEventFilter(self)
+
+    def set_text(self, text):
+        first, _, meta = str(text).partition("\n")
+        self.label.setText(first)
+        self.label.setObjectName("choiceTitle" if meta else "")
+        self.label.style().unpolish(self.label)
+        self.label.style().polish(self.label)
+        self.meta.setText(meta)
+        self.meta.setVisible(bool(meta))
+        self.radio.setAccessibleName(", ".join(p for p in (first, meta) if p))
 
     def _mark(self, name, on):
         self.setProperty(name, "true" if on else "false")
@@ -147,17 +179,25 @@ class ChoiceRow(QFrame):
 
 
 class ChooseDialog(BaseDialog):
+    """하나 고르기. 선택지는 카드 줄(ChoiceRow)이고, 두 줄짜리 선택지(설치할 빌드 등)는 이름과 설명으로 나뉜다."""
+
     def __init__(self, parent, question, options, default):
         super().__init__(parent, t("dialog.choose_title"), 560)
         layout = self.layout_
         layout.addWidget(wrap_label(question, "question"))
+        layout.addSpacing(6)
+        rows = QVBoxLayout()
+        rows.setSpacing(8)
         self.group = QButtonGroup(self)
+        self.rows = []
         for i, option in enumerate(options):
             row = ChoiceRow(option)
             self.group.addButton(row.radio, i)
-            layout.addWidget(row)
+            rows.addWidget(row)
+            self.rows.append(row)
             if default == i:
                 row.radio.setChecked(True)
+        layout.addLayout(rows)
         self.ok = self.add_ok_cancel()
         self.ok.setEnabled(default is not None)
         self.group.idClicked.connect(lambda _: self.ok.setEnabled(True))
@@ -176,13 +216,13 @@ class CheckDelegate(QStyledItemDelegate):
         hovered = bool(option.state & QStyle.State_MouseOver)
         if selected or hovered:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(tk["blue_soft"] if selected else tk["hover"]))
+            painter.setBrush(QColor(tk["green_soft"] if selected else tk["hover"]))
             painter.drawRoundedRect(r, 4, 4)
         checked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
         box = QRectF(r.left() + 8, r.center().y() - 9, 18, 18)
         if checked:
-            painter.setPen(QPen(QColor(tk["blue"]), 1.5))
-            painter.setBrush(QColor(tk["blue"]))
+            painter.setPen(QPen(QColor(tk["green"]), 1.5))
+            painter.setBrush(QColor(tk["green"]))
             painter.drawRoundedRect(box, 3, 3)
             painter.setPen(QPen(QColor(tk["panel"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             path = QPainterPath(QPointF(box.left() + 4.5, box.top() + 9.5))
@@ -195,7 +235,7 @@ class CheckDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(tk["panel"]))
             painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
         if option.state & QStyle.State_HasFocus and option.widget is not None and option.widget.hasFocus():
-            painter.setPen(QPen(QColor(tk["blue"]), 1.5))
+            painter.setPen(QPen(QColor(tk["green"]), 1.5))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(r, 4, 4)
         painter.setPen(QColor(tk["ink"]))
@@ -316,8 +356,11 @@ class OptionsDialog(BaseDialog):
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
         grid.setColumnStretch(1, 1)
+        self.checks = {}
         for f in fields:
-            if not getattr(f, "multi", False):
+            if getattr(f, "check", False):
+                self._add_check(grid, f)
+            elif not getattr(f, "multi", False):
                 self._add_combo(grid, f)
         layout.addLayout(grid)
         for f in fields:
@@ -341,6 +384,18 @@ class OptionsDialog(BaseDialog):
         grid.addWidget(combo, row, 1)
         self.combos[f.key] = combo
 
+    def _add_check(self, grid, f):
+        """켜고 끄기: 표의 한 줄에 라벨과 체크박스(켠 쪽 글)."""
+        box = CheckBox(f.choices[1][1])
+        box.setAccessibleName(f.label)
+        box.setChecked(f.default == f.choices[1][0])
+        label = named_label("field", f.label)
+        label.setBuddy(box)
+        row = grid.rowCount()
+        grid.addWidget(label, row, 0, Qt.AlignLeft | Qt.AlignVCenter)
+        grid.addWidget(box, row, 1)
+        self.checks[f.key] = (box, f.choices[0][0], f.choices[1][0])
+
     def _add_multi(self, f):
         """여러 개 고르기: 표 아래에 라벨과 체크 목록."""
         self.layout_.addSpacing(20)
@@ -356,6 +411,7 @@ class OptionsDialog(BaseDialog):
 
     def result_values(self):
         result = {key: combo.currentData() for key, combo in self.combos.items()}
+        result.update({key: on if box.isChecked() else off for key, (box, off, on) in self.checks.items()})
         result.update({key: multi.selected() for key, multi in self.multis.items()})
         return result
 
@@ -422,7 +478,8 @@ def describe_question(qid, req):
     elif kind == "options":
         q["fields"] = [{"key": f.key, "label": f.label, "choices": [list(c) for c in f.choices],
                         "default": list(f.default) if getattr(f, "multi", False) else f.default, "help": f.help,
-                        "multi": bool(getattr(f, "multi", False))} for f in req["fields"]]
+                        "multi": bool(getattr(f, "multi", False)), "check": bool(getattr(f, "check", False))}
+                       for f in req["fields"]]
     elif kind in ("value", "path"):
         q["default"] = req.get("default", "")
         q["path_kind"] = req.get("path_kind")

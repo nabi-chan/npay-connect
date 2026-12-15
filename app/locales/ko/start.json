@@ -1,6 +1,10 @@
 {
   "start.folder": "빌드 결과와 백업을 둘 폴더",
   "start.language": "언어",
+  "start.lead": "결제 단말을 언락하고 LineageOS 23.2를 올리거나, ROM만 따로 빌드해요.",
+  "start.mode": "무엇을 할까요?",
+  "start.mode_build": "ROM만 빌드\n단말 없이 system.img만 만들어요",
+  "start.mode_install": "단말에 설치\n백업부터 설치까지 6단계",
   "start.start_button": "시작",
   "start.tools": "도구·다운로드 폴더",
   "start.tools_env": "환경 변수 NPAY_TEMP로 정한 폴더를 써요.",

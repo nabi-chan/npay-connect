@@ -1,6 +1,10 @@
 {
   "start.folder": "Folder for builds and backups",
   "start.language": "Language",
+  "start.lead": "Unlock the payment terminal and install LineageOS 23.2, or just build the ROM.",
+  "start.mode": "What would you like to do?",
+  "start.mode_build": "Build the ROM only\nMakes system.img without the device",
+  "start.mode_install": "Install on the device\n6 steps from backup to install",
   "start.start_button": "Start",
   "start.tools": "Tools and downloads folder",
   "start.tools_env": "Using the folder set by the NPAY_TEMP environment variable.",

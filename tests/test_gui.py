@@ -1,6 +1,7 @@
 """설치 도우미 창(app.gui)의 호스트 테스트. 화면 없이(offscreen) 띄운다. PySide6가 없으면 건너뛴다."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -15,7 +16,7 @@ try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (
-        QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel, QPushButton, QWidget,
+        QAbstractItemView, QApplication, QComboBox, QDialog, QLabel, QPushButton, QWidget,
     )
     from app import build_options, gui, gui_dialogs, gui_theme, gui_widgets, i18n, runner, toolchain
     from app.ui import Option
@@ -131,10 +132,16 @@ class GuiTest(unittest.TestCase):
         fields = build_options.BUILD_OPTIONS()
         dialog = gui_dialogs.OptionsDialog(self.window, "ROM", fields)
         self.assertEqual(sorted(dialog.combos), ["adb", "hw-test", "lineage", "play", "screen-timeout",
-                                                 "setup", "system-language"])
+                                                 "system-language"])
         self.assertEqual(dialog.combos["lineage"].currentData(), "23.2")  # 23.2가 기본
-        self.assertEqual((dialog.combos["setup"].currentData(), dialog.combos["system-language"].currentData()),
+        self.assertEqual(list(dialog.checks), ["setup"])  # '초기 설정 스킵'은 체크박스
+        setup = dialog.checks["setup"][0]
+        self.assertIsInstance(setup, gui_widgets.CheckBox)
+        self.assertFalse(setup.isChecked())
+        self.assertEqual((dialog.result_values()["setup"], dialog.combos["system-language"].currentData()),
                          ("normal", "ko-KR"))  # 기본: 설정 마법사 그대로, 한국어
+        setup.click()
+        self.assertEqual(dialog.result_values()["setup"], "skip")
         self.assertEqual(dialog.combos["hw-test"].currentData(), "exclude")  # 점검 앱은 기본으로 넣지 않는다
         self.assertTrue(all(isinstance(c, QComboBox) for c in dialog.combos.values()))
         self.assertEqual([f.help for f in fields], [""] * len(fields))
@@ -142,24 +149,28 @@ class GuiTest(unittest.TestCase):
         self.assertEqual([dialog.combos["play"].itemData(i) for i in range(2)], ["include", "exclude"])
 
     def test_danger_ask_is_warning(self):
+        """기기 쓰기 경고: 빨간 문장, 왼쪽 '아니요'(기본, 회색 면, 포커스), 오른쪽 '진행하기'(빨간 면). Esc는 아니요."""
         req = request("ask", question="계속 켜 둘까요?", default=False, danger=True)
         box, read = self.window._dialog(req)
         self.assertIsInstance(box, gui_dialogs.MessageDialog)
-        self.assertEqual(box.kind, "danger")  # 빨간 삼각형
+        self.assertEqual(box.kind, "danger")  # 연빨강 원의 느낌표
         self.assertEqual(box.default_button().text(), gui.t("common.no"))
         self.assertEqual(box.text.objectName(), "messageDanger")  # 빨간 문장
         box.show()
         self.app.processEvents()
         self.assertEqual(box.text.palette().color(box.text.foregroundRole()).name(), gui_theme.theme()["red"].lower())
-        yes = box.buttons["yes"]
-        self.assertEqual(yes.objectName(), "danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
-        self.assertEqual(box.default_button().objectName(), "primary")
+        yes, no = box.buttons["yes"], box.buttons["no"]
+        self.assertEqual(yes.text(), gui.t("common.proceed"))
+        self.assertEqual(yes.objectName(), "dangerSolid")  # 위험한 쪽은 빨간 면
+        self.assertEqual(no.objectName(), "")  # 기본(아니요)은 회색 면
+        self.assertLess(no.mapTo(box, no.rect().topLeft()).x(), yes.mapTo(box, yes.rect().topLeft()).x())
+        self.assertTrue(no.hasFocus() or QApplication.focusWidget() is None)
         box.reject()  # Esc는 '아니요'
         self.assertEqual(read(), (False, False))
         box.close()
 
     def test_ask_dialog_yes_and_layout(self):
-        """일반 질문은 파란 물음표, 기본 '예'가 초록이다. 버튼 줄은 다른 대화상자처럼 QDialogButtonBox다."""
+        """일반 질문은 초록 물음표, 기본 '예'가 초록이다. 버튼은 다른 대화상자처럼 오른쪽에 [아니요][예] 순서다."""
         req = request("ask", question="진행할까요?", default=True)
         box, read = self.window._dialog(req)
         self.assertEqual(box.kind, "question")
@@ -167,17 +178,32 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(box.default_button(), box.buttons["yes"])
         self.assertEqual(box.buttons["yes"].objectName(), "primary")
         self.assertEqual(box.buttons["no"].objectName(), "")
-        self.assertIsNotNone(box.findChild(QDialogButtonBox))
+        self.assertEqual(list(box.buttons), ["no", "yes"])
+        box.show()
+        self.app.processEvents()
+        no, yes = box.buttons["no"], box.buttons["yes"]
+        self.assertLess(no.mapTo(box, no.rect().topLeft()).x(), yes.mapTo(box, yes.rect().topLeft()).x())
         self.assertEqual(box.layout_.contentsMargins().left(), 24)  # BaseDialog와 같은 여백
+        # 확인·멈춤 대화상자도 같은 순서: 왼쪽 '멈춤', 오른쪽 '확인'(기본).
+        choose = gui_dialogs.ChooseDialog(self.window, "고르세요", ["a", "b"], 0)
+        choose.show()
+        self.app.processEvents()
+        cancel = choose.cancel_button
+        self.assertLess(cancel.mapTo(choose, cancel.rect().topLeft()).x(), choose.ok.mapTo(choose, choose.ok.rect().topLeft()).x())
+        self.assertTrue(choose.ok.isDefault())
+        choose.close()
         box.buttons["yes"].click()
         self.assertEqual(read(), (True, False))
 
     def test_message_icons_are_drawn(self):
-        """아이콘은 종류마다 직접 그린다: info 초록, question 파랑, warning 앰버, danger 빨강."""
+        """아이콘은 종류마다 직접 그린다: info·question 초록, warning 앰버 원, danger 연빨강 원에 빨간 느낌표."""
         tk = gui_theme.theme()
-        for kind, color in (("info", "green"), ("question", "blue"), ("warning", "amber"), ("danger", "red")):
+        self.assertFalse(any("blue" in k for k in tk))  # 강조색은 녹색 하나
+        for kind, color in (("info", "green"), ("question", "green"), ("warning", "amber"), ("danger", "red_soft")):
             image = gui_theme.message_pixmap(28, kind).toImage()
             self.assertEqual(image.pixelColor(14, 24).name(), tk[color].lower(), kind)
+        image = gui_theme.message_pixmap(28, "danger").toImage()
+        self.assertEqual(image.pixelColor(14, 11).name(), tk["red"].lower())  # 느낌표
 
     def test_build_options_from_core(self):
         fields = build_options.BUILD_OPTIONS()
@@ -248,7 +274,8 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(items["setup"].data(gui_widgets.STATE_ROLE), "done")
         self.assertEqual(items["test"].data(gui_widgets.STATE_ROLE), "failed")
         self.assertTrue(items["unlock"].data(gui_widgets.CURRENT_ROLE))
-        self.assertEqual(items["build"].data(gui_widgets.STATE_ROLE), "pending")
+        self.assertEqual(items["install"].data(gui_widgets.STATE_ROLE), "pending")
+        self.assertNotIn("build", items)  # ROM 빌드는 단계가 아니다
         self.assertEqual(w.pulse_timer.isActive(), gui_theme.motion_allowed())  # 진행 중 LED만 깜빡인다
         w.on_steps({}, "backup", idle=True)
         self.assertEqual(items["backup"].data(gui_widgets.STATE_ROLE), "next")
@@ -256,34 +283,37 @@ class GuiTest(unittest.TestCase):
         self.assertFalse(w.pulse_timer.isActive())
 
     def test_overall_heading_and_progress_bar(self):
-        """위에는 지금 단계, 가운데에는 전체 진행 막대 하나와 퍼센트를 둔다. 단계의 남은 시간은 쓰지 않는다."""
+        """머리에는 'N / 6' 배지, 단계 제목, 설명, 오른쪽에 이 단계의 남은 시간. 전체 진행 막대와 퍼센트는 레일 아래에 있다."""
         w = self.window
-        self.assertFalse(w.task_row.isHidden())  # 막대는 늘 보인다
-        self.assertFalse(hasattr(w, "meter") or hasattr(w, "percent_label"))  # 왼쪽 미터와 퍼센트는 없다
+        self.assertFalse(w.task_card.isHidden())  # 작업 카드는 늘 보인다
+        self.assertTrue(w.overall_bar.isVisibleTo(w.main_page))
         w.worker = object()
         w.last_step = None
         w.on_overall(0.46, 3, 5470, 180, 2900)
-        self.assertEqual(w.step_index.text(), "4/7")
+        self.assertEqual(w.step_index.text(), "4 / 6")
         self.assertEqual(w.step_title.text(), gui.core.step_title("unlock"))
+        self.assertEqual(w.step_sub.text(), gui.core.step_detail("unlock"))
         self.assertEqual(w.task_label.text(), gui.core.step_title("unlock"))  # 작업이 없으면 단계 이름
-        self.assertEqual(w.eta_label.text(), "")  # 단계의 남은 시간은 보이지 않는다
-        self.assertEqual(w.task_bar.value(), 460)
-        self.assertEqual(w.task_info.text(), "46%")
-        # 이 단계에서 90초 지났으면 단계 몫(180 / 전체 예상 5370초)의 절반만큼 더 찬다.
+        self.assertEqual(w.eta_label.text(), gui.t("main.eta_remaining", duration=runner.fmt_dur(180)))
+        self.assertEqual(w.overall_bar.value(), 460)
+        self.assertEqual(w.overall_pct.text(), "46%")
+        # 이 단계에서 90초 지났으면 단계 몫(180 / 전체 예상 5370초)의 절반만큼 더 찬다. 남은 시간은 90초.
         w.step_clock = (time.monotonic() - 90, 180)
         w._tick()
         total = 2900 / (1 - 0.46)
-        self.assertAlmostEqual(w.task_bar.value() / 1000, 0.46 + 180 / total * 0.5, places=2)
-        self.assertEqual(w.eta_label.text(), "")
+        self.assertAlmostEqual(w.overall_bar.value() / 1000, 0.46 + 180 / total * 0.5, places=2)
+        self.assertEqual(w.eta_label.text(), gui.t("main.eta_remaining", duration=runner.fmt_dur(90)))
+        self.assertEqual(w.task_bar.value(), 500)  # 작업이 없으면 작업 카드는 단계 경과 / 예상
         # 작업 진행도를 알면 그 값을 쓰고, 막대는 한 단계 안에서 줄어들지 않는다.
         w.on_task_start("seccfg", 90, "command")
         self.assertEqual(w.task_label.text(), "seccfg")
         w.on_task("seccfg", 0.8, 30, 58, "")
-        self.assertAlmostEqual(w.task_bar.value() / 1000, 0.46 + 180 / total * 0.8, places=2)
-        before = w.task_bar.value()
+        self.assertAlmostEqual(w.overall_bar.value() / 1000, 0.46 + 180 / total * 0.8, places=2)
+        before = w.overall_bar.value()
         w.on_task("seccfg", 0.1, 31, 58, "")
-        self.assertEqual(w.task_bar.value(), before)
-        self.assertEqual(w.task_info.text(), f"{before / 10:.0f}%")
+        self.assertEqual(w.overall_bar.value(), before)
+        self.assertEqual(w.overall_pct.text(), f"{before / 10:.0f}%")
+        self.assertEqual(w.task_bar.value(), 800)  # 작업 카드도 줄어들지 않는다
         self.assertIn("10.0%", w.handle_remote("status", {})["task"]["info"])  # 터미널에는 작업 진행률도 싣는다
         w.on_task_done("seccfg", 40, True)
         self.assertEqual(w.task_label.text(), gui.core.step_title("unlock"))
@@ -364,42 +394,48 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(opened.call_count, 2)
         self.assertEqual(gui_widgets.wrap_label("그냥 글").textFormat(), Qt.PlainText)
 
-    def test_work_bar_only_while_progress_is_known(self):
-        """진행률을 아는 작업 동안만 전체 막대 아래 작업 막대가 보이고, 크기·속도·남은 시간을 쓴다."""
+    def test_task_card_shows_task_progress(self):
+        """작업 카드: 진행률을 아는 작업이면 막대가 그 값이고 오른쪽에 크기·속도·남은 시간, 모르면 경과 시간이다."""
         w = self.window
-        self.assertTrue(w.work_bar.isHidden())
+        w.worker = object()
         w.on_task_start("해시 계산", 0, "file")
         w.on_task("해시 계산", None, 1, None, "")
-        self.assertTrue(w.work_bar.isHidden())
+        self.assertTrue(w.task_info.text().startswith(gui.t("main.task_elapsed", duration="").strip()))
         w.on_task("해시 계산", 0.25, 30, 90, "1.0 GB/4.0 GB · 32.0 MB/s")
-        self.assertFalse(w.work_bar.isHidden())
-        self.assertEqual(w.work_bar.value(), 250)
-        self.assertEqual(w.work_info.text(), "1.0 GB/4.0 GB · 32.0 MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(90)))
+        self.assertEqual(w.task_bar.value(), 250)
+        self.assertEqual(w.task_info.text(),
+                         "1.0 GB/4.0 GB · 32.0 MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(90)))
         w.on_task_done("해시 계산", 120, True)
-        self.assertTrue(w.work_bar.isHidden())
-        self.assertEqual(w.work_info.text(), "")
-        w.on_task_start("다운로드", 0, "download")  # 다운로드는 지금처럼 윗줄에만 보여 준다
-        w.on_task("다운로드", 0.5, 3, 3, "10 MB/s")
-        self.assertTrue(w.work_bar.isHidden())
+        self.assertNotIn("GB", w.task_info.text())
+        self.assertEqual(w.task_info.toolTip(), gui.t("main.task_finished", duration=runner.fmt_dur(120)))
+        w.worker = None
 
-    def test_no_eta_at_top_right(self):
-        """오른쪽 위에는 남은 시간을 쓰지 않는다. 쉬는 중에도, 진행 중에도 비어 있다."""
+    def test_eta_at_top_right(self):
+        """오른쪽 위 시간: 쉬는 중에는 이 단계의 예상 시간, 진행 중에는 이 단계의 남은 시간, 다 마치면 마친 시각."""
         w = self.window
         w.on_overall(0.2, 1, 0, 120, 600)
-        self.assertEqual(w.eta_label.text(), "")
+        self.assertEqual(w.eta_label.text(), gui.t("main.task_expect", duration=runner.fmt_dur(120)))
         w.worker = object()
+        w.last_step = None
         w.on_overall(0.2, 1, 0, 120, 600)
+        w.step_clock = (time.monotonic() - 30, 120)
+        w._tick()
+        self.assertEqual(w.eta_label.text(), gui.t("main.eta_remaining", duration=runner.fmt_dur(90)))
+        w.step_clock = (time.monotonic() - 300, 120)  # 예상을 넘기면 비운다
         w._tick()
         self.assertEqual(w.eta_label.text(), "")
         w.worker = None
 
     def test_download_task_line(self):
         w = self.window
+        w.worker = object()
         w.on_task_start("HeliBoard_4.2-release.apk", 120, "download")
         w.on_task("HeliBoard_4.2-release.apk", 0.5, 3, 80, "1.2MB/s")
         self.assertEqual(w.task_label.text(), "HeliBoard_4.2-release.apk")
         self.assertEqual(w.task_info.text(),
                          "1.2MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(80)))
+        self.assertEqual(w.task_bar.value(), 500)  # 다운로드 진행률
+        w.worker = None
 
     def test_stop_disabled_while_writing(self):
         w = self.window
@@ -415,11 +451,13 @@ class GuiTest(unittest.TestCase):
         w.update_buttons()
 
     def test_one_action_button(self):
-        """버튼은 '이전'과 '다음/멈춤' 둘이고(쉬면 '다음', 진행 중이면 '멈춤'), 단계 목록은 고를 수 없다(툴팁은 남는다)."""
+        """버튼은 '초기화', '이전', '다음/멈춤'(쉬면 '다음', 진행 중이면 '멈춤')과 레일의 'ROM 빌드' 메뉴다.
+        단계 목록은 고를 수 없다(툴팁은 남는다)."""
         w = self.window
         buttons = [b for b in w.main_page.findChildren(QPushButton) if b.isVisibleTo(w.main_page)]
-        self.assertCountEqual(buttons, [w.back_button, w.action_button])
+        self.assertCountEqual(buttons, [w.reset_button, w.back_button, w.action_button, w.menu_button])
         self.assertEqual(w.action_button.objectName(), "primary")
+        self.assertEqual(w.reset_button.objectName(), "ghostDanger")
         self.assertEqual(w.step_list.selectionMode(), QAbstractItemView.NoSelection)
         w.step_list.setCurrentRow(2)
         self.assertEqual(w.step_list.selectedItems(), [])
@@ -508,8 +546,9 @@ class GuiTest(unittest.TestCase):
         self.assertTrue(w.action_button.isEnabled())  # 다 끝났으면 '처음으로'가 된다
         self.assertEqual(w.action_button.text(), "처음으로")
         self.assertEqual(w.step_title.text(), gui.t("main.finished_all"))
-        self.assertEqual(w.task_bar.value(), 1000)
-        self.assertEqual(w.task_info.text(), "100%")
+        self.assertEqual(w.overall_bar.value(), 1000)
+        self.assertEqual(w.overall_pct.text(), "100%")
+        self.assertEqual(w.eta_label.text(), gui.t("main.finished_at", when="2026-12-13 10:00"))
 
     def test_restart_after_finishing(self):
         """다 마친 뒤 '처음으로'는 진행 기록을 지울지 묻고(기본 아니요), 예면 체크포인트를 지우고 시작 화면으로 간다."""
@@ -637,6 +676,164 @@ class GuiTest(unittest.TestCase):
             self.assertIsNone(w.continue_dialog)
             self.assertIsNotNone(w.worker)
             w.worker = None
+
+    def builds_window(self, data=None, builds=()):
+        """산출물 폴더(임시)의 builds/에 가짜 빌드(이름, LineageOS 버전)를 최신순으로 두고 창을 만든다."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name) / "out"
+        root = out / "builds"
+        for i, (name, lineage) in enumerate(builds):
+            d = root / name
+            d.mkdir(parents=True)
+            (d / "system.img").write_bytes(b"x")
+            (d / "manifest.json").write_text(json.dumps({"variant": "gapps", "options": {"lineage": lineage, "adb": "off"}}))
+            stamp = time.time() - i * 100
+            os.utime(d / "manifest.json", (stamp, stamp))
+        w, state = self.state_window({"output_dir": str(out), **(data or {})})
+        return w, state, root
+
+    def test_rail_menu_counts_builds(self):
+        """레일 맨 아래 'ROM 빌드' 메뉴의 배지는 만든 빌드 수다. 설치 단계가 도는 동안은 메뉴가 꺼진다."""
+        w, _, root = self.builds_window(builds=[("npay-gapps", "23.2"), ("npay-gapps-22.2", "22.2")])
+        self.assertTrue(w.menu_button.isCheckable())
+        self.assertFalse(w.menu_button.isChecked())
+        self.assertEqual(w.menu_button.text(), "ROM 빌드")
+        self.assertEqual(w.menu_button.count, 2)
+        self.assertEqual(w.menu_button.accessibleName(), gui.t("main.builds_menu.count", count=2))
+        shutil.rmtree(root / "npay-gapps-22.2")
+        w.refresh_idle()  # 다시 읽으면 배지가 바뀐다
+        self.assertEqual(w.menu_button.count, 1)
+        w.worker = object()  # 설치 단계 진행 중
+        w.update_buttons()
+        self.assertFalse(w.menu_button.isEnabled())
+        w.show_builds()
+        self.assertIs(w.work_stack.currentWidget(), w.work_view)
+        self.assertFalse(w.menu_button.isChecked())
+        w.worker = None
+        w.update_buttons()
+        self.assertTrue(w.menu_button.isEnabled())
+
+    def test_builds_page_lists_builds_and_builds_new(self):
+        """'ROM 빌드' 메뉴는 빌드 카드(이름, 태그, 판·옵션·시각, '폴더')를 보여 주고, '새로 빌드'는 Worker(mode build)를 띄운다.
+        빌드 중에는 진행 화면이 'ROM 빌드' 제목이 되고 설치 버튼은 꺼지며, 마치면 목록으로 돌아온다."""
+        w, state, root = self.builds_window(builds=[("npay-gapps", "23.2"), ("npay-gapps-22.2", "22.2")])
+        gui.core.State(state).set("installed_release", str(root / "npay-gapps"))
+        w.show_builds()
+        self.assertIs(w.work_stack.currentWidget(), w.builds_page)
+        self.assertTrue(w.menu_button.isChecked())
+        self.assertTrue(w.step_list.itemDelegate().menu)  # 메뉴를 보는 동안 지금 단계의 알약은 그리지 않는다
+        cards = w.build_cards
+        self.assertEqual([c.path.name for c in cards], ["npay-gapps", "npay-gapps-22.2"])
+        self.assertEqual(cards[0].tags, [gui.t("main.builds_installed")])
+        self.assertEqual(cards[1].tags, ["22.2"])
+        self.assertTrue(cards[1].meta.text().startswith("GAPPS 22.2 · ADB 끔 · "))
+        self.assertIn("builds", w.builds_folder.text())
+        with mock.patch.object(gui_widgets.QDesktopServices, "openUrl") as opened:
+            cards[0].folder.click()
+        self.assertTrue(opened.call_args.args[0].toLocalFile().endswith("npay-gapps"))
+        with mock.patch.object(gui, "Worker") as worker, \
+                mock.patch.object(gui_dialogs.MessageDialog, "exec", return_value=0) as shown:
+            w.new_build_button.click()
+            self.assertEqual(worker.call_args.args[2], "build")
+            self.assertTrue(w.building)
+            self.assertIs(w.work_stack.currentWidget(), w.work_view)
+            self.assertTrue(w.step_index.isHidden())  # 단계 배지 없이 'ROM 빌드'
+            self.assertEqual(w.step_title.text(), gui.core.step_title(gui.core.BUILD))
+            self.assertEqual(w.step_sub.text(), gui.t("main.builds_running_sub"))
+            self.assertTrue(w.menu_button.isChecked() and w.menu_button.isEnabled())
+            self.assertFalse(w.reset_button.isEnabled() or w.back_button.isEnabled() or w.new_build_button.isEnabled())
+            self.assertEqual(w.action_button.text(), gui.t("main.stop_button"))
+            # 빌드가 알리는 단계 상태·전체 진행은 설치 단계 화면을 바꾸지 않는다(레일은 쉬는 중 그대로).
+            w.on_steps({"setup": "running"}, None)
+            self.assertEqual(w.step_list.item(0).data(gui_widgets.STATE_ROLE), "next")
+            w.on_overall(0.5, 3, 0, 60, 120)
+            self.assertEqual(w.step_title.text(), gui.core.step_title(gui.core.BUILD))
+            w.show_install()  # 단계를 눌러도 빌드 화면 그대로
+            self.assertIs(w.work_stack.currentWidget(), w.work_view)
+            self.assertTrue(w.menu_button.isChecked())
+            (root / "npay-new").mkdir()
+            (root / "npay-new" / "system.img").write_bytes(b"x")
+            (root / "npay-new" / "manifest.json").write_text("{}")
+            w.on_finished("built", gui.t("main.finished_build"))
+            self.assertEqual(shown.call_count, 0)  # 빌드를 마치면 대화상자 없이 목록으로
+        self.assertFalse(w.building)
+        self.assertIs(w.work_stack.currentWidget(), w.builds_page)
+        self.assertEqual(w.menu_button.count, 3)
+        self.assertIn(gui.t("main.finished_build"), w.log.toPlainText())
+        w.step_list.clicked.emit(w.step_list.model().index(0, 0))  # 단계를 누르면 설치 화면으로
+        self.assertIs(w.work_stack.currentWidget(), w.work_view)
+        self.assertFalse(w.menu_button.isChecked())
+        self.assertFalse(w.step_index.isHidden())
+
+    def test_start_page_mode_choice(self):
+        """시작 화면에서 '단말에 설치'(기본)나 'ROM만 빌드'를 고른다. ROM만 빌드면 'ROM 빌드' 메뉴를 연다."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        saved = i18n.SETTINGS
+        i18n.SETTINGS = Path(tmp.name) / "settings.json"
+        self.addCleanup(setattr, i18n, "SETTINGS", saved)
+        w, _ = self.state_window(None)
+        page = w.start_page
+        self.assertTrue(page.mode_cards["install"].radio.isChecked())
+        self.assertEqual(page.mode_cards["build"].label.text(), "ROM만 빌드")
+        self.assertEqual(page.mode_cards["install"].meta.text(), "백업부터 설치까지 6단계")
+        QTest.mouseClick(page.mode_cards["build"], Qt.LeftButton)
+        self.assertEqual(page.mode(), "build")
+        self.assertFalse(page.mode_cards["install"].radio.isChecked())
+        page.folder.setText(str(Path(tmp.name) / "out"))
+        with mock.patch.object(gui.folders, "set_tools_dir"):
+            page.start_button.click()
+        self.assertIs(w.stack.currentWidget(), w.main_page)
+        self.assertIs(w.work_stack.currentWidget(), w.builds_page)
+        self.assertTrue(w.menu_button.isChecked())
+
+    def test_reset_button_clears_progress(self):
+        """'초기화'는 쉬는 중에만 눌린다. 진행 기록을 지울지 묻고(기본 아니요) 예면 체크포인트를 지우고 시작 화면으로 간다."""
+        w, state = self.state_window({"output_dir": "/tmp/out", "next": "unlock", "step_dump": "done"})
+        self.assertEqual(w.reset_button.text(), "초기화")
+        self.assertTrue(w.reset_button.isEnabled())
+        asked = []
+
+        def answer(choice):
+            def fake_exec(dialog):
+                asked.append((dialog.kind, dialog.title.text(), dialog.default_button() is dialog.buttons["no"]))
+                dialog.choice = choice
+                return 0
+            return fake_exec
+        w.worker = object()
+        w.update_buttons()
+        self.assertFalse(w.reset_button.isEnabled())
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):
+            w.on_reset()  # 진행 중에는 아무것도 하지 않는다
+        self.assertEqual(asked, [])
+        w.worker = None
+        w.update_buttons()
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("no")):
+            w.reset_button.click()
+        self.assertEqual(asked, [("warning", "진행 기록을 지울까요?", True)])
+        self.assertTrue(state.exists())
+        self.assertIs(w.stack.currentWidget(), w.main_page)
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):
+            w.reset_button.click()
+        self.assertFalse(state.exists())
+        self.assertIs(w.stack.currentWidget(), w.start_page)
+
+    def test_choose_two_line_options(self):
+        """줄바꿈이 있는 선택지는 굵은 첫 줄과 흐린 둘째 줄(choiceMeta)로 보인다. 줄 어디를 눌러도 고른다."""
+        d = gui_dialogs.ChooseDialog(self.window, "설치할 빌드", ["npay-gapps\nGAPPS 23.2 · ADB 끔", "한 줄"], 0)
+        d.show()
+        self.app.processEvents()
+        two, one = d.rows
+        self.assertEqual((two.label.text(), two.label.objectName()), ("npay-gapps", "choiceTitle"))
+        self.assertEqual((two.meta.text(), two.meta.objectName()), ("GAPPS 23.2 · ADB 끔", "choiceMeta"))
+        self.assertTrue(two.meta.isVisibleTo(d))
+        self.assertEqual(two.radio.accessibleName(), "npay-gapps, GAPPS 23.2 · ADB 끔")
+        self.assertEqual((one.label.text(), one.label.objectName()), ("한 줄", ""))
+        self.assertFalse(one.meta.isVisibleTo(d))
+        QTest.mouseClick(one, Qt.LeftButton)
+        self.assertEqual(d.group.checkedId(), 1)
+        d.close()
 
     def test_options_labels_line_up_with_dropdowns(self):
         """드롭다운은 같은 폭이고, 라벨은 드롭다운의 세로 가운데에 있다."""

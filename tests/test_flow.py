@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from unittest import mock  # noqa: E402
 
-from app import archive, core, i18n  # noqa: E402
+from app import archive, build_options, core, folders, i18n, runner, setup_tools, toolchain  # noqa: E402
 from app.ui import UI, Abort, Cancelled  # noqa: E402
 
 
@@ -98,34 +98,34 @@ class FlowTest(unittest.TestCase):
             flow.state.set("backup_zip", str(z))
             flow.plan_uninstall()
             self.assertTrue(flow.uninstall_pending)
-        self.assertFalse(core.schedule_self_delete(self.dir / "nothing"))
+        self.assertFalse(folders.schedule_self_delete(self.dir / "nothing"))
         (root / ".git").mkdir()
-        self.assertFalse(core.schedule_self_delete(root))  # 개발용 체크아웃은 지우지 않는다
+        self.assertFalse(folders.schedule_self_delete(root))  # 개발용 체크아웃은 지우지 않는다
 
     def test_self_delete_keeps_chosen_tools_folder(self):
         root = self.dir / "install"
         root.mkdir()
         (root / ".npay-installed").write_text("x")
         tools = self.dir / "picked" / "npay-connect"  # 이름이 npay-connect여도 고른 폴더는 지우지 않는다
-        tc = core._toolchain()
+        tc = toolchain
         for chosen, expected in ((True, [root.resolve()]), (False, [root.resolve(), tools.resolve()])):
             with mock.patch.object(tc, "CHOSEN", chosen), mock.patch.object(tc, "TEMP", tools), \
-                    mock.patch.dict(os.environ, {"NPAY_TEMP": ""}), mock.patch.object(core.subprocess, "Popen") as popen:
-                self.assertTrue(core.schedule_self_delete(root))
+                    mock.patch.dict(os.environ, {"NPAY_TEMP": ""}), mock.patch.object(folders.subprocess, "Popen") as popen:
+                self.assertTrue(folders.schedule_self_delete(root))
             args = popen.call_args.args[0]
             targets = [Path(a) for a in (args[5:] if args[0] == "/bin/sh" else [])]
             if args[0] == "/bin/sh":
                 self.assertEqual(targets, expected)
 
     def test_check_tools_dir(self):
-        tc = core._toolchain()
-        self.assertIsNone(core.check_tools_dir(""))
-        self.assertIsNone(core.check_tools_dir(str(tc.default_temp_root())))  # 기본값은 고른 것으로 치지 않는다
+        tc = toolchain
+        self.assertIsNone(folders.check_tools_dir(""))
+        self.assertIsNone(folders.check_tools_dir(str(tc.default_temp_root())))  # 기본값은 고른 것으로 치지 않는다
         picked = self.dir / "tools"
-        self.assertEqual(core.check_tools_dir(str(picked)), picked.resolve())
+        self.assertEqual(folders.check_tools_dir(str(picked)), picked.resolve())
         self.assertTrue(picked.is_dir())
         with self.assertRaises(core.Abort):
-            core.check_tools_dir(str(core.ROOT / "work" / "tools"))  # 프로그램 폴더 안은 지워질 수 있다
+            folders.check_tools_dir(str(core.ROOT / "work" / "tools"))  # 프로그램 폴더 안은 지워질 수 있다
 
     def test_state_persists_between_runs(self):
         flow = self.flow()
@@ -221,7 +221,7 @@ class FlowTest(unittest.TestCase):
     def test_toolchain_fetches_python_when_missing(self):
         """도구 폴더를 바꾸면 새 폴더에 Python 3.12가 없다. 1단계가 다른 도구와 함께 받는다."""
         flow = self.flow([True])  # 받을까요?에 예
-        tc = core._toolchain()
+        tc = toolchain
         fetched = []
         flow.need_space = lambda *a: None
         flow.fetch_artifact = lambda art: fetched.append(art.name) or (self.dir / art.name)
@@ -236,7 +236,7 @@ class FlowTest(unittest.TestCase):
 
     def test_windows_cxx_installs_pinned_llvm_mingw(self):
         """Windows에서 c++가 없으면 toolchain.lock의 llvm-mingw를 받아 풀고, 그 c++가 실행되는지로 판정한다."""
-        tc = core._toolchain()
+        tc = toolchain
         art = tc.read_lock()[("llvm-mingw", "windows-x64")]
         fetched, extracted = [], []
         archive = self.dir / "llvm-mingw.zip"
@@ -244,7 +244,7 @@ class FlowTest(unittest.TestCase):
         flow = self.flow([True])  # 받을까요?에 예
         flow.need_space = lambda *a: None
         flow.fetch_artifact = lambda a: fetched.append(a) or archive
-        with mock.patch.object(core, "IS_WIN", True), mock.patch.object(tc, "platform_key", return_value="windows-x64"), \
+        with mock.patch.object(setup_tools, "IS_WIN", True), mock.patch.object(tc, "platform_key", return_value="windows-x64"), \
                 mock.patch.object(tc, "is_installed", return_value=False), \
                 mock.patch.object(tc, "extract", side_effect=lambda name, path: extracted.append(name)), \
                 mock.patch.object(core.env, "refresh"), mock.patch.object(core.env, "runs", return_value=True) as runs:
@@ -257,7 +257,7 @@ class FlowTest(unittest.TestCase):
 
         flow = self.flow([False])  # 거절하면 받지 않는다
         flow.fetch_artifact = lambda a: self.fail("받으면 안 된다")
-        with mock.patch.object(core, "IS_WIN", True), mock.patch.object(tc, "platform_key", return_value="windows-x64"), \
+        with mock.patch.object(setup_tools, "IS_WIN", True), mock.patch.object(tc, "platform_key", return_value="windows-x64"), \
                 mock.patch.object(tc, "is_installed", return_value=False):
             self.assertFalse(flow.install_cxx())
 
@@ -427,8 +427,8 @@ class FlowTest(unittest.TestCase):
 
     def test_lineage_option_and_base_list(self):
         """LineageOS 버전은 기본 22.2이고 지난 값을 기억한다. 베이스 목록에는 고른 버전·판의 배포판만 보인다."""
-        self.assertEqual({f.key: f for f in core.BUILD_OPTIONS()}["lineage"].default, "22.2")
-        self.assertEqual({f.key: f for f in core.BUILD_OPTIONS({"lineage": "23.2"})}["lineage"].default, "23.2")
+        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS()}["lineage"].default, "22.2")
+        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS({"lineage": "23.2"})}["lineage"].default, "23.2")
         gsi = self.dir / "gsi"
         gsi.mkdir()
         for name in ("LineageOS-22.2-20260105-GAPPS-EXT4-GSI.img", "LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img",
@@ -441,7 +441,7 @@ class FlowTest(unittest.TestCase):
         urls = []
         flow.download = lambda url, dest: urls.append((url, dest.name))
         flow.file_task = lambda label, fn, src, dst, **kw: dst / "out.img"
-        with mock.patch.object(core, "GSI_DIR", gsi):
+        with mock.patch.object(folders, "GSI_DIR", gsi):
             flow.pick_base("include", "23.2")
         listed = " ".join(seen[0])
         self.assertIn("23.2-20260524-GAPPS", listed)
@@ -512,12 +512,12 @@ class FlowTest(unittest.TestCase):
             self.assertEqual(core.step_title("dump"), "Pre-unlock backup")
             i18n.set_language("ko")
             self.assertEqual(core.step_title("dump"), "언락 전 백업")
-            self.assertEqual(core.fmt_dur(3720), "1시간 2분")
+            self.assertEqual(runner.fmt_dur(3720), "1시간 2분")
         finally:
             i18n._current = None
 
     def test_build_options_defaults_and_saved(self):
-        fields = {f.key: f for f in core.BUILD_OPTIONS()}
+        fields = {f.key: f for f in build_options.BUILD_OPTIONS()}
         self.assertEqual(fields["adb"].default, "off")
         self.assertTrue(fields["keyboard-languages"].multi)
         codes = [v for v, _ in fields["keyboard-languages"].choices]
@@ -525,27 +525,27 @@ class FlowTest(unittest.TestCase):
         self.assertTrue(codes[1].startswith("en"))
         self.assertEqual(fields["keyboard-languages"].default, codes[:2])  # 한국어 + 영어
         saved = {"play": "exclude", "adb": "nope", "keyboard-languages": [codes[1]], "battery-icon": "hide"}
-        fields = {f.key: f for f in core.BUILD_OPTIONS(saved)}
+        fields = {f.key: f for f in build_options.BUILD_OPTIONS(saved)}
         self.assertEqual((fields["play"].default, fields["adb"].default), ("exclude", "off"))  # 모르는 값은 기본값으로
         self.assertEqual(fields["keyboard-languages"].default, [codes[1]])
         self.assertNotIn("battery-icon", fields)  # 없앤 옵션이 예전 설정에 남아 있어도 묻지 않는다
 
     def test_keyboard_languages_fallback_and_file(self):
-        with mock.patch.object(core, "KEYBOARD_LANGUAGES", self.dir / "none.json"):
-            self.assertEqual([r["code"] for r in core.keyboard_languages()], ["ko", "en"])
-            self.assertEqual({f.key: f for f in core.BUILD_OPTIONS()}["keyboard-languages"].default, ["ko", "en"])
-        self.assertEqual(core.default_keyboard(["ko", "en-US", "en-GB"]), ["ko", "en-US"])
+        with mock.patch.object(build_options, "KEYBOARD_LANGUAGES", self.dir / "none.json"):
+            self.assertEqual([r["code"] for r in build_options.keyboard_languages()], ["ko", "en"])
+            self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS()}["keyboard-languages"].default, ["ko", "en"])
+        self.assertEqual(build_options.default_keyboard(["ko", "en-US", "en-GB"]), ["ko", "en-US"])
         listing = self.dir / "langs.json"
         listing.write_text(json.dumps([{"code": "ko", "name": {"ko": "한국어", "en": "Korean"}},
                                        {"code": "en", "name": {"en": "English"}},
                                        {"code": "ja", "name": {"en": "Japanese"}}]), encoding="utf-8")
-        with mock.patch.object(core, "KEYBOARD_LANGUAGES", listing):
-            fields = {f.key: f for f in core.BUILD_OPTIONS()}
+        with mock.patch.object(build_options, "KEYBOARD_LANGUAGES", listing):
+            fields = {f.key: f for f in build_options.BUILD_OPTIONS()}
             self.assertEqual([v for v, _ in fields["keyboard-languages"].choices], ["ko", "en", "ja"])
 
     def test_ask_build_options_orders_keyboard_and_saves(self):
         flow = self.flow()
-        codes = [v for v, _ in {f.key: f for f in core.BUILD_OPTIONS()}["keyboard-languages"].choices]
+        codes = [v for v, _ in {f.key: f for f in build_options.BUILD_OPTIONS()}["keyboard-languages"].choices]
         answers = {"play": "include", "keyboard-languages": [codes[2], codes[1], "ko"], "screen-timeout": "10m",
                    "adb": "always"}
         flow.ui.options = lambda title, fields: dict(answers)
@@ -570,10 +570,10 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(chosen["adb"], "off")
 
     def test_hw_test_option_defaults_to_exclude(self):
-        fields = {f.key: f for f in core.BUILD_OPTIONS()}
+        fields = {f.key: f for f in build_options.BUILD_OPTIONS()}
         self.assertEqual(fields["hw-test"].default, "exclude")
         self.assertEqual([v for v, _ in fields["hw-test"].choices], ["exclude", "include"])
-        self.assertEqual({f.key: f for f in core.BUILD_OPTIONS({"hw-test": "include"})}["hw-test"].default, "include")
+        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS({"hw-test": "include"})}["hw-test"].default, "include")
 
     def test_build_passes_options_to_build_rom(self):
         flow = self.flow()
@@ -590,7 +590,7 @@ class FlowTest(unittest.TestCase):
                 mock.patch.object(core.env, "find_toolchain", return_value=tc), \
                 mock.patch.object(core.env, "runs", return_value=True), \
                 mock.patch.object(core, "OUT", self.dir / "out"), \
-                mock.patch.object(core, "IME_APK", ime):
+                mock.patch.object(folders, "IME_APK", ime):
             flow.step_build()
         name, args = seen[0]
         self.assertEqual(name, "build_rom")
@@ -618,7 +618,7 @@ class FlowTest(unittest.TestCase):
                 mock.patch.object(core.env, "find_toolchain", return_value=tc), \
                 mock.patch.object(core.env, "runs", return_value=True), \
                 mock.patch.object(core, "OUT", self.dir / "out"), \
-                mock.patch.object(core, "IME_APK", self.dir / "missing.apk"):
+                mock.patch.object(folders, "IME_APK", self.dir / "missing.apk"):
             flow.step_build()
         self.assertNotIn("--ime-apk", seen[0])
         self.assertNotIn("--keyboard-languages", seen[0])
@@ -666,7 +666,7 @@ class FlowTest(unittest.TestCase):
         source = self.dir / "src.bin"
         source.write_bytes(b"payload")
         url = source.as_uri()
-        good = core.sha256_of(source)
+        good = runner.sha256_of(source)
         flow = self.flow()
         flow.download(url, self.dir / "a.bin", sha256=good)
         self.assertEqual((self.dir / "a.bin").read_bytes(), b"payload")
@@ -686,14 +686,14 @@ class FlowTest(unittest.TestCase):
             def wait(self, timeout):
                 calls.append("wait")
                 if calls.count("wait") == 1:
-                    raise core.subprocess.TimeoutExpired("x", timeout)
+                    raise runner.subprocess.TimeoutExpired("x", timeout)
 
-        with mock.patch.object(core, "IS_WIN", True):
+        with mock.patch.object(runner, "IS_WIN", True):
             core.Flow._stop(Proc())
         self.assertEqual(calls, ["terminate", "wait", "kill", "wait"])
 
     def test_sudo_is_skipped_on_windows(self):
-        with mock.patch.object(core, "IS_WIN", True):
+        with mock.patch.object(runner, "IS_WIN", True):
             self.assertEqual(self.flow().sudo_prefix("always"), ([], None))
 
     def test_run_streams_output_while_running(self):

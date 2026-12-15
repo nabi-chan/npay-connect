@@ -128,11 +128,16 @@ def artifact(name, plat=None):
     return read_lock().get((name, plat or platform_key()))
 
 
-def home(name):
+def _required_artifact(name):
+    """이 플랫폼에서 받을 파일. lock에 없으면 ToolchainError."""
     a = artifact(name)
     if a is None:
         raise ToolchainError(t("toolchain.unsupported", name=name, platform=platform_key() or platform.machine()))
-    return DIR / name / a.version
+    return a
+
+
+def home(name):
+    return DIR / name / _required_artifact(name).version
 
 
 def is_installed(name):
@@ -165,15 +170,24 @@ def verify(name, path):
 
 def fetch(name, dest, progress=None):
     """lock의 URL에서 dest로 받고 SHA-256을 확인한다. progress(done, total)를 받으면 진행도를 알린다."""
-    a = artifact(name)
-    if a is None:
-        raise ToolchainError(t("toolchain.unsupported", name=name, platform=platform_key() or platform.machine()))
+    a = _required_artifact(name)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     remember_temp_root()
     part = dest.with_name(dest.name + ".part")
-    request = urllib.request.Request(a.url, headers={"User-Agent": "npay-connect"})
-    with urllib.request.urlopen(request, timeout=60) as response, open(part, "wb") as out:
+    _download(a.url, part, progress)
+    try:
+        verify(name, part)
+    except ToolchainError:
+        part.unlink(missing_ok=True)
+        raise
+    part.replace(dest)
+    return dest
+
+
+def _download(url, path, progress):
+    request = urllib.request.Request(url, headers={"User-Agent": "npay-connect"})
+    with urllib.request.urlopen(request, timeout=60) as response, open(path, "wb") as out:
         total = int(response.headers.get("Content-Length") or 0)
         done = 0
         while True:
@@ -184,13 +198,6 @@ def fetch(name, dest, progress=None):
             done += len(chunk)
             if progress:
                 progress(done, total)
-    try:
-        verify(name, part)
-    except ToolchainError:
-        part.unlink(missing_ok=True)
-        raise
-    part.replace(dest)
-    return dest
 
 
 def win_long(path):
@@ -215,29 +222,41 @@ def _inside(root, target):
     return target == root or target.startswith(root + os.sep)
 
 
+def _unsafe(path):
+    return ToolchainError(t("toolchain.unsafe_path", path=path))
+
+
 def _extract_zip(archive, dest):
     with zipfile.ZipFile(archive) as z:
         for info in z.infolist():
             target = dest / info.filename
             if not _inside(dest, target) or Path(info.filename).is_absolute():
-                raise ToolchainError(t("toolchain.unsafe_path", path=info.filename))
+                raise _unsafe(info.filename)
             mode = info.external_attr >> 16
             if stat.S_ISLNK(mode):
-                link = z.read(info).decode()
-                if not _inside(dest, os.path.join(os.path.dirname(target), link)):
-                    raise ToolchainError(t("toolchain.unsafe_path", path=info.filename))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not IS_WIN:
-                    os.symlink(link, target)
-                continue
-            if info.is_dir():
+                _extract_zip_link(z, info, dest, target)
+            elif info.is_dir():
                 long_path(target).mkdir(parents=True, exist_ok=True)
-                continue
-            long_path(target.parent).mkdir(parents=True, exist_ok=True)
-            with z.open(info) as src, open(long_path(target), "wb") as out:
-                shutil.copyfileobj(src, out)
-            if not IS_WIN and mode & 0o111:  # zip에 남은 실행 비트를 살린다 (adb, sdkmanager 등).
-                os.chmod(target, (mode & 0o777) | 0o200)
+            else:
+                _extract_zip_file(z, info, target, mode)
+
+
+def _extract_zip_link(z, info, dest, target):
+    """zip 안의 심볼릭 링크. 풀 폴더 밖을 가리키면 거절하고, Windows에서는 만들지 않는다."""
+    link = z.read(info).decode()
+    if not _inside(dest, os.path.join(os.path.dirname(target), link)):
+        raise _unsafe(info.filename)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not IS_WIN:
+        os.symlink(link, target)
+
+
+def _extract_zip_file(z, info, target, mode):
+    long_path(target.parent).mkdir(parents=True, exist_ok=True)
+    with z.open(info) as src, open(long_path(target), "wb") as out:
+        shutil.copyfileobj(src, out)
+    if not IS_WIN and mode & 0o111:  # zip에 남은 실행 비트를 살린다 (adb, sdkmanager 등).
+        os.chmod(target, (mode & 0o777) | 0o200)
 
 
 def _extract_tar(archive, dest):
@@ -245,16 +264,16 @@ def _extract_tar(archive, dest):
         for member in tar.getmembers():
             target = dest / member.name
             if Path(member.name).is_absolute() or not _inside(dest, target):
-                raise ToolchainError(t("toolchain.unsafe_path", path=member.name))
+                raise _unsafe(member.name)
             if (member.issym() or member.islnk()) and not _inside(
                     dest, os.path.join(os.path.dirname(target), member.linkname) if member.issym()
                     else dest / member.linkname):
-                raise ToolchainError(t("toolchain.unsafe_path", path=member.name))
+                raise _unsafe(member.name)
         # data 필터는 경로 탈출과 특수 파일을 한 번 더 막고, 실행 비트는 남긴다.
         try:
             tar.extractall(dest, filter="data")
         except tarfile.FilterError as exc:
-            raise ToolchainError(t("toolchain.unsafe_path", path=str(exc))) from exc
+            raise _unsafe(str(exc)) from exc
 
 
 def is_mac_junk(name):
@@ -292,17 +311,8 @@ def extract(name, archive):
     shutil.rmtree(long_path(tmp), ignore_errors=True)
     tmp.mkdir(parents=True)
     try:
-        url = a.url.lower()
-        if url.endswith((".tar.gz", ".tgz", ".tar.xz")):
-            _extract_tar(archive, tmp)
-        elif url.endswith(".zip"):
-            _extract_zip(archive, tmp)
-        else:
-            shutil.copyfile(archive, tmp / Path(a.url).name)
-        entries = [p for p in tmp.iterdir() if not is_mac_junk(p.name)]
-        root = tmp
-        if len(entries) == 1 and entries[0].is_dir():
-            root = entries[0]
+        _unpack(a.url, archive, tmp)
+        root = _single_root(tmp)
         (root / MARKER).write_text(a.sha256 + "\n", encoding="utf-8")
         if target.exists():
             shutil.rmtree(long_path(target))
@@ -310,6 +320,25 @@ def extract(name, archive):
     finally:
         shutil.rmtree(long_path(tmp), ignore_errors=True)
     return target
+
+
+def _unpack(url, archive, dest):
+    """URL의 확장자로 압축 종류를 정해 dest에 푼다. 압축이 아니면 파일을 그대로 둔다."""
+    lower = url.lower()
+    if lower.endswith((".tar.gz", ".tgz", ".tar.xz")):
+        _extract_tar(archive, dest)
+    elif lower.endswith(".zip"):
+        _extract_zip(archive, dest)
+    else:
+        shutil.copyfile(archive, dest / Path(url).name)
+
+
+def _single_root(folder):
+    """(부속 파일을 빼면) 폴더 하나만 있으면 그 폴더, 아니면 folder 자체."""
+    entries = [p for p in folder.iterdir() if not is_mac_junk(p.name)]
+    if len(entries) == 1 and entries[0].is_dir():
+        return entries[0]
+    return folder
 
 
 def install(name, progress=None):

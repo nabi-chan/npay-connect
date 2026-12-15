@@ -40,23 +40,33 @@ def load(lang):
     return _catalogs[lang]
 
 
+def _mac_languages():
+    """macOS 설정의 첫 언어 코드(AppleLanguages). 읽지 못하면 []."""
+    try:
+        out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
+                             timeout=5).stdout
+        return re.findall(r'"?([A-Za-z]{2})[-_A-Za-z]*"?', out)[:1]
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
+def _windows_languages():
+    """Windows 표시 언어(GetUserDefaultUILanguage). 읽지 못하면 []."""
+    try:
+        import ctypes
+        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        return ["ko" if lang_id & 0x3FF == 0x12 else "en"]
+    except (AttributeError, OSError):
+        return []
+
+
 def system_language():
     """운영체제의 표시 언어. 한국어가 아니면 영어로 본다."""
     names = []
     if sys.platform == "darwin":
-        try:
-            out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
-                                 timeout=5).stdout
-            names += re.findall(r'"?([A-Za-z]{2})[-_A-Za-z]*"?', out)[:1]
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        names += _mac_languages()
     elif os.name == "nt":
-        try:
-            import ctypes
-            lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
-            names.append("ko" if lang_id & 0x3FF == 0x12 else "en")
-        except (AttributeError, OSError):
-            pass
+        names += _windows_languages()
     for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
         if os.environ.get(var):
             names.append(os.environ[var])
@@ -67,9 +77,14 @@ def system_language():
     return "en"
 
 
+def _load_settings():
+    """work/settings.json. 없거나 JSON이 아니면 OSError·ValueError가 난다."""
+    return json.loads(SETTINGS.read_text(encoding="utf-8"))
+
+
 def saved_language():
     try:
-        value = json.loads(SETTINGS.read_text(encoding="utf-8")).get("language")
+        value = _load_settings().get("language")
     except (OSError, ValueError):
         return None
     return value if value in LANGUAGES else None
@@ -91,7 +106,7 @@ def set_language(lang, persist=False):
     _current = lang
     if persist:
         try:
-            data = json.loads(SETTINGS.read_text(encoding="utf-8"))
+            data = _load_settings()
         except (OSError, ValueError):
             data = {}
         data["language"] = lang

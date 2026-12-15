@@ -14,8 +14,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget, QApplication, QDialogButtonBox
-    from app import gui, i18n
+    from PySide6.QtWidgets import (
+        QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel, QPushButton, QWidget,
+    )
+    from app import build_options, gui, gui_dialogs, gui_theme, gui_widgets, i18n, runner, toolchain
     from app.ui import Option
 except ImportError:  # PySide6가 없는 Python
     gui = None
@@ -99,7 +101,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(w.log.toPlainText().splitlines()[-2:], ["BROM 연결", "DA 보내기"])
         # 명령 출력은 앞의 안내 문구 색을 물려받지 않는다.
         block = w.log.document().findBlock(w.log.toPlainText().index("Progress: 30%"))
-        notice_color = gui.theme()["amber_ink"].lower()
+        notice_color = gui_theme.theme()["amber_ink"].lower()
         self.assertNotEqual(block.begin().fragment().charFormat().foreground().color().name(), notice_color)
         # 세션 이벤트에도 남는다.
         kinds = [e["kind"] for e in w.events.since(0)[0]]
@@ -107,7 +109,7 @@ class GuiTest(unittest.TestCase):
         self.assertIn("output", kinds)
 
     def test_options_dialog_defaults_and_multi(self):
-        dialog = gui.OptionsDialog(self.window, "ROM 빌드 옵션", FIELDS)
+        dialog = gui_dialogs.OptionsDialog(self.window, "ROM 빌드 옵션", FIELDS)
         self.assertEqual(dialog.result_values(), {"screen": "on", "keyboard-languages": ["ko", "en-US"]})
         multi = dialog.multis["keyboard-languages"]
         multi.search.setText("일본")  # 검색은 보이는 항목만 거른다
@@ -126,15 +128,15 @@ class GuiTest(unittest.TestCase):
 
     def test_options_dialog_has_no_help_text(self):
         """빌드 옵션은 드롭다운과 체크 목록만 두고 설명 줄은 두지 않는다."""
-        fields = gui.core.BUILD_OPTIONS()
-        dialog = gui.OptionsDialog(self.window, "ROM", fields)
+        fields = build_options.BUILD_OPTIONS()
+        dialog = gui_dialogs.OptionsDialog(self.window, "ROM", fields)
         self.assertEqual(sorted(dialog.combos), ["adb", "hw-test", "lineage", "play", "screen-timeout",
                                                  "setup", "system-language"])
         self.assertEqual(dialog.combos["lineage"].currentData(), "22.2")  # 검증된 버전이 기본
         self.assertEqual((dialog.combos["setup"].currentData(), dialog.combos["system-language"].currentData()),
                          ("normal", "ko-KR"))  # 기본: 설정 마법사 그대로, 한국어
         self.assertEqual(dialog.combos["hw-test"].currentData(), "exclude")  # 점검 앱은 기본으로 넣지 않는다
-        self.assertTrue(all(isinstance(c, gui.QComboBox) for c in dialog.combos.values()))
+        self.assertTrue(all(isinstance(c, QComboBox) for c in dialog.combos.values()))
         self.assertEqual([f.help for f in fields], [""] * len(fields))
         self.assertFalse(dialog.multis["keyboard-languages"].count.isVisibleTo(dialog))
         self.assertEqual([dialog.combos["play"].itemData(i) for i in range(2)], ["include", "exclude"])
@@ -142,13 +144,13 @@ class GuiTest(unittest.TestCase):
     def test_danger_ask_is_warning(self):
         req = request("ask", question="계속 켜 둘까요?", default=False, danger=True)
         box, read = self.window._dialog(req)
-        self.assertIsInstance(box, gui.MessageDialog)
+        self.assertIsInstance(box, gui_dialogs.MessageDialog)
         self.assertEqual(box.kind, "danger")  # 빨간 삼각형
         self.assertEqual(box.default_button().text(), gui.t("common.no"))
         self.assertEqual(box.text.objectName(), "messageDanger")  # 빨간 문장
         box.show()
         self.app.processEvents()
-        self.assertEqual(box.text.palette().color(box.text.foregroundRole()).name(), gui.theme()["red"].lower())
+        self.assertEqual(box.text.palette().color(box.text.foregroundRole()).name(), gui_theme.theme()["red"].lower())
         yes = box.buttons["yes"]
         self.assertEqual(yes.objectName(), "danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
         self.assertEqual(box.default_button().objectName(), "primary")
@@ -172,14 +174,14 @@ class GuiTest(unittest.TestCase):
 
     def test_message_icons_are_drawn(self):
         """아이콘은 종류마다 직접 그린다: info 초록, question 파랑, warning 앰버, danger 빨강."""
-        tk = gui.theme()
+        tk = gui_theme.theme()
         for kind, color in (("info", "green"), ("question", "blue"), ("warning", "amber"), ("danger", "red")):
-            image = gui.message_pixmap(28, kind).toImage()
+            image = gui_theme.message_pixmap(28, kind).toImage()
             self.assertEqual(image.pixelColor(14, 24).name(), tk[color].lower(), kind)
 
     def test_build_options_from_core(self):
-        fields = gui.core.BUILD_OPTIONS()
-        dialog = gui.OptionsDialog(self.window, "ROM", fields)
+        fields = build_options.BUILD_OPTIONS()
+        dialog = gui_dialogs.OptionsDialog(self.window, "ROM", fields)
         values = dialog.result_values()
         self.assertEqual(values, {f.key: f.default for f in fields})
         self.assertIn("ko", values["keyboard-languages"])
@@ -191,13 +193,13 @@ class GuiTest(unittest.TestCase):
             combo = dialog.combos["screen"]
             combo.setCurrentIndex(combo.findData("off"))
             dialog.accept()
-            return gui.QDialog.Accepted
-        original = gui.OptionsDialog.exec
-        gui.OptionsDialog.exec = fake_exec
+            return QDialog.Accepted
+        original = gui_dialogs.OptionsDialog.exec
+        gui_dialogs.OptionsDialog.exec = fake_exec
         try:
             self.window.on_request(req)
         finally:
-            gui.OptionsDialog.exec = original
+            gui_dialogs.OptionsDialog.exec = original
         self.assertTrue(req["event"].is_set())
         self.assertEqual(req["result"], {"screen": "off", "keyboard-languages": ["ko", "en-US"]})
 
@@ -242,14 +244,14 @@ class GuiTest(unittest.TestCase):
         w = self.window
         self.assertEqual(w.step_list.count(), len(gui.core.STEP_NAMES))
         w.on_steps({"setup": "done", "test": "failed", "unlock": "running"}, "unlock")
-        items = {w.step_list.item(i).data(gui.STEP_ROLE): w.step_list.item(i) for i in range(w.step_list.count())}
-        self.assertEqual(items["setup"].data(gui.STATE_ROLE), "done")
-        self.assertEqual(items["test"].data(gui.STATE_ROLE), "failed")
-        self.assertTrue(items["unlock"].data(gui.CURRENT_ROLE))
-        self.assertEqual(items["build"].data(gui.STATE_ROLE), "pending")
-        self.assertEqual(w.pulse_timer.isActive(), gui.motion_allowed())  # 진행 중 LED만 깜빡인다
+        items = {w.step_list.item(i).data(gui_widgets.STEP_ROLE): w.step_list.item(i) for i in range(w.step_list.count())}
+        self.assertEqual(items["setup"].data(gui_widgets.STATE_ROLE), "done")
+        self.assertEqual(items["test"].data(gui_widgets.STATE_ROLE), "failed")
+        self.assertTrue(items["unlock"].data(gui_widgets.CURRENT_ROLE))
+        self.assertEqual(items["build"].data(gui_widgets.STATE_ROLE), "pending")
+        self.assertEqual(w.pulse_timer.isActive(), gui_theme.motion_allowed())  # 진행 중 LED만 깜빡인다
         w.on_steps({}, "backup", idle=True)
-        self.assertEqual(items["backup"].data(gui.STATE_ROLE), "next")
+        self.assertEqual(items["backup"].data(gui_widgets.STATE_ROLE), "next")
         self.assertEqual(w.handle_remote("status", {})["steps"]["backup"], "next")
         self.assertFalse(w.pulse_timer.isActive())
 
@@ -309,12 +311,12 @@ class GuiTest(unittest.TestCase):
                 self.assertFalse(page.error.isHidden())  # 프로그램 폴더 안은 안 된다
                 self.assertIs(w.stack.currentWidget(), page)
                 page.folder.setText(str(Path(tmp.name) / "out"))
-                self.assertEqual(Path(page.tools.text()), gui.core._toolchain().TEMP)  # 지금 쓰는 도구 폴더
+                self.assertEqual(Path(page.tools.text()), toolchain.TEMP)  # 지금 쓰는 도구 폴더
                 page.tools.setText(str(gui.core.ROOT / "work" / "tools"))
                 page.start_button.click()
                 self.assertFalse(page.error.isHidden())  # 도구 폴더도 프로그램 폴더 안은 안 된다
                 page.tools.setText(str(Path(tmp.name) / "tools"))
-                with mock.patch.object(gui.core, "set_tools_dir") as set_tools:
+                with mock.patch.object(gui.folders, "set_tools_dir") as set_tools:
                     page.start_button.click()
                 set_tools.assert_called_once_with((Path(tmp.name) / "tools").resolve())
                 self.assertIs(w.stack.currentWidget(), w.main_page)
@@ -331,11 +333,11 @@ class GuiTest(unittest.TestCase):
         base = tempfile.gettempdir()
         path = os.path.join(base, "npay-connect", "downloads", "gsi")
         temp = gui.t("main.temp_folder")
-        parts = gui.split_temp_paths(f"{path}에 받았어요.")
+        parts = gui_widgets.split_temp_paths(f"{path}에 받았어요.")
         self.assertEqual(parts, [(temp + path[len(base):], path), ("에 받았어요.", None)])
-        self.assertEqual(gui.shorten_temp_paths(f"'{base}'"), f"'{temp}'")
-        self.assertEqual(gui.split_temp_paths(base + "2/x"), [(base + "2/x", None)])  # 이름이 이어지면 다른 폴더
-        self.assertEqual(gui.split_temp_paths("/usr/bin"), [("/usr/bin", None)])
+        self.assertEqual(gui_widgets.shorten_temp_paths(f"'{base}'"), f"'{temp}'")
+        self.assertEqual(gui_widgets.split_temp_paths(base + "2/x"), [(base + "2/x", None)])  # 이름이 이어지면 다른 폴더
+        self.assertEqual(gui_widgets.split_temp_paths("/usr/bin"), [("/usr/bin", None)])
 
         w = self.window
         w.on_log(f"받는 곳: {path}", "say")
@@ -352,15 +354,15 @@ class GuiTest(unittest.TestCase):
             it += 1
         self.assertEqual(anchors, [path + "/x.7z"])
 
-        label = gui.wrap_label(f"{path}에 있어요")
-        self.assertEqual(label.textFormat(), gui.Qt.RichText)
+        label = gui_widgets.wrap_label(f"{path}에 있어요")
+        self.assertEqual(label.textFormat(), Qt.RichText)
         self.assertIn(f'href="{path}"', label.text())
         self.assertNotIn(base + "<", label.text())
-        with mock.patch.object(gui.QDesktopServices, "openUrl") as opened:
+        with mock.patch.object(gui_widgets.QDesktopServices, "openUrl") as opened:
             label.linkActivated.emit(path)
-            gui.open_folder(path + "/없는파일.7z")
+            gui_widgets.open_folder(path + "/없는파일.7z")
         self.assertEqual(opened.call_count, 2)
-        self.assertEqual(gui.wrap_label("그냥 글").textFormat(), gui.Qt.PlainText)
+        self.assertEqual(gui_widgets.wrap_label("그냥 글").textFormat(), Qt.PlainText)
 
     def test_work_bar_only_while_progress_is_known(self):
         """진행률을 아는 작업 동안만 전체 막대 아래 작업 막대가 보이고, 크기·속도·남은 시간을 쓴다."""
@@ -372,7 +374,7 @@ class GuiTest(unittest.TestCase):
         w.on_task("해시 계산", 0.25, 30, 90, "1.0 GB/4.0 GB · 32.0 MB/s")
         self.assertFalse(w.work_bar.isHidden())
         self.assertEqual(w.work_bar.value(), 250)
-        self.assertEqual(w.work_info.text(), "1.0 GB/4.0 GB · 32.0 MB/s · " + gui.t("main.task_remaining", duration=gui.core.fmt_dur(90)))
+        self.assertEqual(w.work_info.text(), "1.0 GB/4.0 GB · 32.0 MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(90)))
         w.on_task_done("해시 계산", 120, True)
         self.assertTrue(w.work_bar.isHidden())
         self.assertEqual(w.work_info.text(), "")
@@ -397,7 +399,7 @@ class GuiTest(unittest.TestCase):
         w.on_task("HeliBoard_4.2-release.apk", 0.5, 3, 80, "1.2MB/s")
         self.assertEqual(w.task_label.text(), "HeliBoard_4.2-release.apk")
         self.assertEqual(w.task_info.text(),
-                         "1.2MB/s · " + gui.t("main.task_remaining", duration=gui.core.fmt_dur(80)))
+                         "1.2MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(80)))
 
     def test_stop_disabled_while_writing(self):
         w = self.window
@@ -415,10 +417,10 @@ class GuiTest(unittest.TestCase):
     def test_one_action_button(self):
         """버튼은 '이전'과 '다음/멈춤' 둘이고(쉬면 '다음', 진행 중이면 '멈춤'), 단계 목록은 고를 수 없다(툴팁은 남는다)."""
         w = self.window
-        buttons = [b for b in w.main_page.findChildren(gui.QPushButton) if b.isVisibleTo(w.main_page)]
+        buttons = [b for b in w.main_page.findChildren(QPushButton) if b.isVisibleTo(w.main_page)]
         self.assertCountEqual(buttons, [w.back_button, w.action_button])
         self.assertEqual(w.action_button.objectName(), "primary")
-        self.assertEqual(w.step_list.selectionMode(), gui.QAbstractItemView.NoSelection)
+        self.assertEqual(w.step_list.selectionMode(), QAbstractItemView.NoSelection)
         w.step_list.setCurrentRow(2)
         self.assertEqual(w.step_list.selectedItems(), [])
         self.assertIn(gui.core.step_detail("dump"), w.step_list.item(2).toolTip())
@@ -459,11 +461,11 @@ class GuiTest(unittest.TestCase):
                 dialog.choice = choice
                 return 0
             return fake_exec
-        with mock.patch.object(gui.MessageDialog, "exec", answer("no")):  # 언락은 기기에 쓰는 단계라 묻는다
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("no")):  # 언락은 기기에 쓰는 단계라 묻는다
             w.on_back()
         self.assertEqual(asked, ["기기에 쓰는 단계로 돌아갈까요?"])
         self.assertEqual(json.loads(state.read_text())["next"], "backup")
-        with mock.patch.object(gui.MessageDialog, "exec", answer("yes")):
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):
             w.on_back()
         saved = json.loads(state.read_text())
         self.assertEqual(saved["next"], "unlock")
@@ -471,7 +473,7 @@ class GuiTest(unittest.TestCase):
         self.assertTrue(saved["unlock_confirmed"])  # 하위 단계 기록은 남겨 다시 할 때 확인만 한다
         self.assertIn(gui.core.step_title("unlock"), action.text())
         asked.clear()
-        with mock.patch.object(gui.MessageDialog, "exec", answer("yes")):  # 쓰지 않는 단계는 묻지 않는다
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):  # 쓰지 않는 단계는 묻지 않는다
             w.on_back()
             w.on_back()
             w.on_back()
@@ -483,7 +485,7 @@ class GuiTest(unittest.TestCase):
         # 다 끝난 흐름에서는 마지막 단계로 돌아간다.
         w, state = self.state_window({"output_dir": "/tmp/out", "next": "finished", "finished_at": "2026-12-14 13:00",
                                       "step_install": "done"})
-        with mock.patch.object(gui.MessageDialog, "exec", answer("yes")):
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):
             w.on_back()
         saved = json.loads(state.read_text())
         self.assertEqual(saved["next"], "install")
@@ -521,14 +523,14 @@ class GuiTest(unittest.TestCase):
                 dialog.choice = choice
                 return 0
             return fake_exec
-        with mock.patch.object(gui.MessageDialog, "exec", answer("no")), mock.patch.object(w, "start") as start:
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("no")), mock.patch.object(w, "start") as start:
             w.on_action()
             start.assert_not_called()  # 다 끝난 흐름에서 '다음'을 시작하지 않는다
         self.assertEqual(asked, [("warning", "진행 기록을 지울까요?")])
         self.assertTrue(state.exists())
         self.assertIs(w.stack.currentWidget(), w.main_page)
         w.events.add("say", "지난 기록")
-        with mock.patch.object(gui.MessageDialog, "exec", answer("yes")):
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):
             w.on_action()
         self.assertFalse(state.exists())
         self.assertIs(w.stack.currentWidget(), w.start_page)
@@ -539,7 +541,7 @@ class GuiTest(unittest.TestCase):
         """'다음'은 Worker(mode="next")를 띄운다. 한 단계를 마치면 기록에 한 줄만 남기고 대화상자는 띄우지 않는다."""
         w, _ = self.state_window({"output_dir": "/tmp/out", "next": "test", "step_setup": "done"})
         with mock.patch.object(gui, "Worker") as worker, \
-                mock.patch.object(gui.MessageDialog, "exec", return_value=0) as shown:
+                mock.patch.object(gui_dialogs.MessageDialog, "exec", return_value=0) as shown:
             w.action_button.click()
             self.assertEqual(worker.call_args.args[2], "next")
             self.assertTrue(w.tick_timer.isActive())
@@ -591,17 +593,17 @@ class GuiTest(unittest.TestCase):
                 dialog.choice = choice
                 return 0
             return fake_exec
-        with mock.patch.object(gui.MessageDialog, "exec", answer("yes")), mock.patch.object(w, "start") as start:
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")), mock.patch.object(w, "start") as start:
             w.ask_continue()
             start.assert_called_once_with("next")
         self.assertEqual(asked[-1], ("question", "계속하시겠습니까?"))
         self.assertTrue(state.exists())
-        with mock.patch.object(gui.MessageDialog, "exec", answer(None)):  # Esc는 아무것도 하지 않는다
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer(None)):  # Esc는 아무것도 하지 않는다
             w.ask_continue()
         self.assertTrue(state.exists())
         self.assertIs(w.stack.currentWidget(), w.main_page)
         w.events.add("say", "지난 기록")
-        with mock.patch.object(gui.MessageDialog, "exec", answer("no")):  # 확인에서도 아니요면 그대로 둔다
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("no")):  # 확인에서도 아니요면 그대로 둔다
             w.ask_continue()
         self.assertEqual(asked[-1], ("warning", "진행 기록을 지울까요?"))
         self.assertTrue(state.exists())
@@ -611,7 +613,7 @@ class GuiTest(unittest.TestCase):
         def no_then_yes(dialog):
             dialog.choice = next(choices)
             return 0
-        with mock.patch.object(gui.MessageDialog, "exec", no_then_yes):
+        with mock.patch.object(gui_dialogs.MessageDialog, "exec", no_then_yes):
             w.ask_continue()
         self.assertFalse(state.exists())  # 체크포인트만 지우고 시작 화면으로
         # 터미널 attach에 지운 기록이 다시 나오지 않는다(새로 보여 준 사용법만 남는다)
@@ -621,7 +623,7 @@ class GuiTest(unittest.TestCase):
         asked.clear()
         for data in ({"output_dir": "/tmp/out", "next": "finished"}, None):
             w, _ = self.state_window(data)
-            with mock.patch.object(gui.MessageDialog, "exec", answer("yes")):
+            with mock.patch.object(gui_dialogs.MessageDialog, "exec", answer("yes")):
                 w.ask_continue()
         self.assertEqual(asked, [])
         i18n.set_language("en")
@@ -638,23 +640,23 @@ class GuiTest(unittest.TestCase):
 
     def test_options_labels_line_up_with_dropdowns(self):
         """드롭다운은 같은 폭이고, 라벨은 드롭다운의 세로 가운데에 있다."""
-        dialog = gui.OptionsDialog(self.window, "ROM", gui.core.BUILD_OPTIONS())
+        dialog = gui_dialogs.OptionsDialog(self.window, "ROM", build_options.BUILD_OPTIONS())
         dialog.show()
         self.app.processEvents()
         combos = list(dialog.combos.values())
-        self.assertTrue(all(isinstance(c, gui.Combo) for c in combos))
+        self.assertTrue(all(isinstance(c, gui_widgets.Combo) for c in combos))
         self.assertEqual(len({c.width() for c in combos}), 1)
         self.assertGreaterEqual(min(c.height() for c in combos), 40)
         for combo in combos:
-            label = next(lb for lb in dialog.findChildren(gui.QLabel) if lb.buddy() is combo)
+            label = next(lb for lb in dialog.findChildren(QLabel) if lb.buddy() is combo)
             self.assertLessEqual(abs(label.geometry().center().y() - combo.geometry().center().y()), 1)
         dialog.close()
 
     def test_app_icon_is_drawn(self):
-        icon = gui.app_icon()
+        icon = gui_theme.app_icon()
         self.assertFalse(icon.isNull())
-        image = gui.app_pixmap(32).toImage()
-        self.assertEqual(image.pixelColor(16, 2).name(), gui.MARK_COLORS["body"].lower())  # 초록 바탕
+        image = gui_theme.app_pixmap(32).toImage()
+        self.assertEqual(image.pixelColor(16, 2).name(), gui_theme.MARK_COLORS["body"].lower())  # 초록 바탕
         self.assertEqual(image.pixelColor(0, 0).alpha(), 0)  # 둥근 모서리 밖은 투명
 
 

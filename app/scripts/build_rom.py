@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import secrets
 import shutil
 import struct
@@ -153,6 +152,25 @@ def classpath_arg(tmp, name, *paths):
     return f"@{argfile}"
 
 
+def compile_sdk(kotlinc, android_jar, dest):
+    """sdk/src/main/kotlin을 dest/npay-hardware-sdk.jar로 컴파일한다. build_hwtest.py도 쓴다."""
+    subprocess.run([kotlinc, "-jvm-target", "1.8", "-classpath", android_jar,
+                    ROOT / "sdk/src/main/kotlin", "-d", dest / "npay-hardware-sdk.jar"], check=True)
+    return dest / "npay-hardware-sdk.jar"
+
+
+def compile_with_runtime(args, tmp, name, sources, sdk, out):
+    """SDK jar를 classpath에 두고 sources를 Kotlin 런타임과 함께 out jar로 컴파일한다(진단기, 점검 앱)."""
+    subprocess.run([args.kotlinc, "-jvm-target", "1.8", classpath_arg(tmp, name, args.android_jar, sdk),
+                    sources, "-include-runtime", "-no-reflect", "-d", out], check=True)
+
+
+def dex(args, output, *jars):
+    """d8로 jar들을 dex로 바꾼다. output이 .jar면 jar 하나, 폴더면 classes*.dex가 생긴다."""
+    subprocess.run([args.d8, "--release", "--min-api", "35", "--lib", args.android_jar, "--output", output, *jars],
+                   check=True)
+
+
 def compile_hardware(dest, args, tmp):
     note("reader")
     subprocess.run([ndk_clang(args.ndk), "-std=c++17", "-O2", "-fstack-protector-strong",
@@ -160,15 +178,11 @@ def compile_hardware(dest, args, tmp):
                     "-Wl,-z,relro,-z,now,-z,max-page-size=16384", "-s",
                     TEMPLATES / "reader/service.cpp", TEMPLATES / "reader/reader.cpp", "-o", dest / "npay-reader"], check=True)
     note("sdk")
-    subprocess.run([args.kotlinc, "-jvm-target", "1.8", "-classpath", args.android_jar,
-                    ROOT / "sdk/src/main/kotlin", "-d", dest / "npay-hardware-sdk.jar"], check=True)
+    sdk = compile_sdk(args.kotlinc, args.android_jar, dest)
     note("diag")
     cli = tmp / "cli-runtime.jar"
-    sdk = dest / "npay-hardware-sdk.jar"
-    subprocess.run([args.kotlinc, "-jvm-target", "1.8", classpath_arg(tmp, "diag", args.android_jar, sdk),
-                    ROOT / "sdk/src/cli/kotlin", "-include-runtime", "-no-reflect", "-d", cli], check=True)
-    subprocess.run([args.d8, "--release", "--min-api", "35", "--lib", args.android_jar,
-                    "--output", dest / "npay-diag.jar", sdk, cli], check=True)
+    compile_with_runtime(args, tmp, "diag", ROOT / "sdk/src/cli/kotlin", sdk, cli)
+    dex(args, dest / "npay-diag.jar", sdk, cli)
 
 
 def build_tool(d8, name):
@@ -207,32 +221,33 @@ def build_hwtest(dest, args, tmp):
     sdk = dest / "npay-hardware-sdk.jar"
     runtime = tmp / "hwtest-runtime.jar"
     note("hwtest")
-    subprocess.run([args.kotlinc, "-jvm-target", "1.8", classpath_arg(tmp, "hwtest", args.android_jar, sdk),
-                    ROOT / "sdk/src/hwtest/kotlin", "-include-runtime", "-no-reflect", "-d", runtime], check=True)
-    dex = tmp / "hwtest-dex"
-    dex.mkdir()
-    subprocess.run([args.d8, "--release", "--min-api", "35", "--lib", args.android_jar, "--output", dex,
-                    sdk, runtime], check=True)
+    compile_with_runtime(args, tmp, "hwtest", ROOT / "sdk/src/hwtest/kotlin", sdk, runtime)
+    dex_dir = tmp / "hwtest-dex"
+    dex_dir.mkdir()
+    dex(args, dex_dir, sdk, runtime)
     version = (ROOT / "sdk" / "VERSION").read_text(encoding="utf-8").strip()
     note("hwtest_apk")
     base = tmp / "hwtest-base.apk"
     subprocess.run([build_tool(args.d8, "aapt2"), "link", "-o", base, "-I", args.android_jar,
                     "--manifest", HWTEST_MANIFEST, "--min-sdk-version", "35", "--target-sdk-version", "35",
                     "--version-code", str(version_code(version)), "--version-name", version], check=True)
-    dexes = sorted(dex.glob("classes*.dex"))
+    dexes = sorted(dex_dir.glob("classes*.dex"))
     require(dexes, t("build_rom.hwtest.no_dex"))
     with zipfile.ZipFile(base, "a") as apk:
         for f in dexes:
             info = zipfile.ZipInfo(f.name, (1980, 1, 1, 0, 0, 0))  # 같은 입력이면 같은 APK가 되게 시각을 고정한다
             info.compress_type = zipfile.ZIP_DEFLATED
             apk.writestr(info, f.read_bytes())
-    aligned = tmp / "hwtest-aligned.apk"
+    return align_and_sign(args, base, tmp / "hwtest-aligned.apk", dest / "npay-hwtest.apk")
+
+
+def align_and_sign(args, base, aligned, out):
+    """zipalign한 뒤 점검 앱 키(args.hw_test_keystore)로 서명하고 확인한다. 서명한 APK(out)를 돌려준다."""
     subprocess.run([build_tool(args.d8, "zipalign"), "-f", "4", base, aligned], check=True)
     password = ensure_keystore(args.hw_test_keystore)
-    out = dest / "npay-hwtest.apk"
     signer = build_tool(args.d8, "apksigner")
-    subprocess.run([signer, "sign", "--v4-signing-enabled", "false", "--ks", args.hw_test_keystore, "--ks-pass", f"file:{password}",
-                    "--ks-key-alias", HWTEST_ALIAS, "--out", out, aligned], check=True)
+    subprocess.run([signer, "sign", "--v4-signing-enabled", "false", "--ks", args.hw_test_keystore,
+                    "--ks-pass", f"file:{password}", "--ks-key-alias", HWTEST_ALIAS, "--out", out, aligned], check=True)
     subprocess.run([signer, "verify", out], check=True)
     return out
 
@@ -259,15 +274,7 @@ def build_launcher_layout(dest, args, tmp):
     subprocess.run([build_tool(args.d8, "aapt2"), "link", "-o", base, "-I", args.android_jar,
                     "--manifest", LAUNCHER_LAYOUT_TEMPLATES / "AndroidManifest.xml", "--min-sdk-version", "35",
                     "--target-sdk-version", "35", flat], check=True)
-    aligned = tmp / "launcher-aligned.apk"
-    subprocess.run([build_tool(args.d8, "zipalign"), "-f", "4", base, aligned], check=True)
-    password = ensure_keystore(args.hw_test_keystore)
-    out = dest / "npay-launcher-layout.apk"
-    signer = build_tool(args.d8, "apksigner")
-    subprocess.run([signer, "sign", "--v4-signing-enabled", "false", "--ks", args.hw_test_keystore,
-                    "--ks-pass", f"file:{password}", "--ks-key-alias", HWTEST_ALIAS, "--out", out, aligned], check=True)
-    subprocess.run([signer, "verify", out], check=True)
-    return out
+    return align_and_sign(args, base, tmp / "launcher-aligned.apk", dest / "npay-launcher-layout.apk")
 
 
 def keyboard_languages(value):
@@ -312,17 +319,22 @@ def defaults_scripts(options, build_id):
             for name in ("npay-adb", "npay-keyboard", "npay-defaults", "npay-usb")}
 
 
-def build(args, stage, tmp):
-    image = stage / "system.img"
-    size = args.base.stat().st_size
+def copy_base(base, image):
+    """베이스를 image로 복사하고 크기와 SHA-256으로 알아본다. (REFERENCES의 이름, SHA-256)을 돌려준다."""
+    size = base.stat().st_size
     require(any(ref.size == size for ref in REFERENCES.values()), t("build_rom.base.unknown_size"))
     note("copy", size=f"{size / (1 << 30):.1f}")
-    copy_file(args.base, image)
+    copy_file(base, image)
     note("hash_base")
     base_sha = digest(image)
     variant = next((name for name, ref in REFERENCES.items()
                     if (size, base_sha) == (ref.size, ref.sha256)), None)
     require(variant is not None, t("build_rom.base.unknown_hash"))
+    return variant, base_sha
+
+
+def build_options(args, variant):
+    """빌드 옵션(manifest의 options). --play와 --lineage는 베이스와 같은지만 확인한다."""
     play = "include" if variant.startswith("gapps") else "exclude"
     require(args.play in (None, play), t("build_rom.options.play_mismatch", play=args.play, variant=variant,
                                          kind="GAPPS" if args.play == "include" else "VANILLA"))
@@ -330,138 +342,198 @@ def build(args, stage, tmp):
     lineage = getattr(args, "lineage", None)
     require(lineage in (None, ref.lineage), t("build_rom.options.lineage_mismatch", lineage=lineage,
                                                    base=ref.lineage))
-    options = {"lineage": ref.lineage, "play": play, "keyboard_languages": list(args.keyboard_languages),
-               "screen_timeout": args.screen_timeout, "adb": args.adb,
-               "hw_test": args.hw_test, "system_language": args.system_language, "setup": args.setup}
+    return {"lineage": ref.lineage, "play": play, "keyboard_languages": list(args.keyboard_languages),
+            "screen_timeout": args.screen_timeout, "adb": args.adb,
+            "hw_test": args.hw_test, "system_language": args.system_language, "setup": args.setup}
+
+
+def strip_avb_footer(image):
+    """AVB 꼬리를 확인하고 이미지를 ext4 크기로 자른다. 파일 시스템 크기를 돌려준다."""
     fs_size = checked_ext4_size(image)
     with image.open("r+b") as f:
         f.seek(-64, 2)
         magic, major, _, original = struct.unpack(">4sIIQ", f.read(20))
         require((magic, major, original) == (b"AVBf", 1, fs_size), t("build_rom.base.avb_footer"))
         f.truncate(fs_size)
-    compile_hardware(stage, args, tmp)
-    hwtest = build_hwtest(stage, args, tmp) if args.hw_test == "include" else None
-    layout = build_launcher_layout(stage, args, tmp)
-    # 같은 입력과 옵션이면 같은 값이다. 기기는 이 값이 바뀐 첫 부팅을 'first-boot' ADB의 첫 부팅으로 본다.
+    return fs_size
+
+
+def compute_build_id(base_sha, options, args, stage, hwtest, layout):
+    """같은 입력과 옵션이면 같은 값이다. 기기는 이 값이 바뀐 첫 부팅을 'first-boot' ADB의 첫 부팅으로 본다."""
     inputs = {"templates": template_digests(), "ime": IME_SHA256 if args.ime_apk else None,
               "compiled": {n: digest(stage / n) for n in ("npay-reader", "npay-hardware-sdk.jar", "npay-diag.jar")},
               "hw_test": digest(hwtest) if hwtest else None, "launcher_layout": digest(layout)}
-    build_id = hashlib.sha256(json.dumps([base_sha, options, inputs], sort_keys=True).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([base_sha, options, inputs], sort_keys=True).encode()).hexdigest()[:16]
 
-    note("image")
+
+class ImageWriter:
+    """이미지에 파일·폴더를 넣고 바로 다시 읽어 내용·권한·소유자·SELinux 라벨을 확인한다.
+    embedded는 넣은 파일의 {경로: SHA-256}이고, 넣은 순서대로 manifest에 들어간다."""
+
+    def __init__(self, fs):
+        self.fs = fs
+        self.embedded = {}
+
+    def _check_metadata(self, path, kind, mode, context):
+        st = self.fs.stat(path)
+        require((st["type"], st["mode"], st["uid"], st["gid"], st["context"]) ==
+                (kind, mode, 0, 0, context), t("build_rom.image.metadata", path=path))
+
+    def put(self, path, data, mode=0o644, label="system_file", replace=False):
+        context = f"u:object_r:{label}:s0".encode() + b"\0"
+        self.fs.write(path, data, mode, context, replace)
+        self.fs.flush()
+        self._check_metadata(path, "regular", mode, context)
+        require(self.fs.read(path) == data, t("build_rom.image.readback", path=path))
+        self.embedded[path] = hashlib.sha256(data).hexdigest()
+
+    def mkdir(self, path):
+        context = b"u:object_r:system_file:s0\0"
+        self.fs.mkdir(path, 0o755, context)
+        self.fs.flush()
+        self._check_metadata(path, "directory", 0o755, context)
+
+
+def add_selinux_policy(w, ref):
+    """리더 서비스·부팅 스크립트의 SELinux 규칙과 file_contexts를 더하고 정책 해시를 다시 맞춘다."""
+    fs = w.fs
+    policy_path = SELINUX + "plat_sepolicy.cil"
+    hash_path = SELINUX + "plat_sepolicy_and_mapping.sha256"
+    original = fs.read(policy_path)
+    mapping = fs.read(SELINUX + f"mapping/{ref.mapping}.cil")
+    require(hashlib.sha256(original + mapping).hexdigest() == fs.read(hash_path).decode().strip(),
+            t("build_rom.image.policy_mapping"))
+    rules = render("reader/reader.cil.j2", leds=LEDS)
+    boot_rules = (TEMPLATES / "boot/npay-boot.cil").read_bytes()  # root 부팅 스크립트 전용 도메인
+    policy = original + b"\n" + rules.encode() + b"\n" + boot_rules
+    contexts = SELINUX + "plat_file_contexts"
+    w.put(contexts, fs.read(contexts) + b"\n" + (TEMPLATES / "reader/file_contexts").read_bytes(), replace=True)
+    w.put(policy_path, policy, replace=True)
+    w.put(hash_path, (hashlib.sha256(policy + mapping).hexdigest() + "\n").encode(), replace=True)
+
+
+def add_reader_and_defaults(w, stage, options, build_id):
+    """리더 서비스, SDK, 진단기와 부팅 뒤 기본값 스크립트를 넣는다."""
+    w.put("/system/bin/npay-reader", (stage / "npay-reader").read_bytes(), 0o755, "npay_reader_exec")
+    w.put("/system/etc/init/npay-reader.rc", render("reader/npay-reader.rc.j2", leds=LEDS).encode())
+    w.put("/system/etc/npay-hardware-sdk.jar", (stage / "npay-hardware-sdk.jar").read_bytes())
+    w.put("/system/framework/npay-diag.jar", (stage / "npay-diag.jar").read_bytes())
+    w.put("/system/bin/npay-hw", (TEMPLATES / "tools/npay-hw").read_bytes(), 0o755)
+    for path, data in defaults_scripts(options, build_id).items():
+        w.put(path, data, 0o755)
+    w.put("/system/etc/init/npay-defaults.rc", (TEMPLATES / "boot/npay-defaults.rc").read_bytes())
+
+
+def add_keyboard(w, ime_apk, languages):
+    """HeliBoard와 키보드 설정을 넣는다. manifest의 keyboard 항목을 돌려준다."""
+    apk = ime_apk.read_bytes()
+    require(hashlib.sha256(apk).hexdigest() == IME_SHA256, t("build_rom.keyboard.apk_hash"))
+    # A system app's native libraries are loaded from lib/<isa> beside the APK, not extracted.
+    with zipfile.ZipFile(ime_apk) as z:
+        libs = {Path(n).name: z.read(n) for n in z.namelist() if n.startswith("lib/arm64-v8a/")}
+    require(libs, t("build_rom.keyboard.apk_no_arm64"))
+    for path in (IME_DIR, IME_DIR + "/lib", IME_DIR + "/lib/arm64"):
+        w.mkdir(path)
+    w.put(IME_DIR + "/HeliBoard.apk", apk)
+    for name, data in sorted(libs.items()):
+        w.put(f"{IME_DIR}/lib/arm64/{name}", data)
+    w.put(IME_PREFERENCES, keyboard_preferences(languages))
+    return {"package": IME_PACKAGE, "path": IME_DIR + "/HeliBoard.apk", "sha256": IME_SHA256,
+            "preferences": IME_PREFERENCES, "languages": list(languages)}
+
+
+def add_hwtest(w, hwtest):
+    """점검 앱 APK를 파일로 넣는다. manifest의 hw_test 항목을 돌려준다."""
+    w.mkdir(str(PurePosixPath(HWTEST_APK).parent))  # 이미지 안 경로다. Path면 Windows에서 \system\etc가 된다
+    w.put(HWTEST_APK, hwtest.read_bytes())
+    return {"package": HWTEST_PACKAGE, "path": HWTEST_APK, "sha256": digest(hwtest),
+            "install": "npay-defaults: pm install -r -g, once per build"}
+
+
+def patch_system_props(w, ref, args):
+    """버전을 확인하고 build.prop(기본 언어, 시간대)을 고치고, 베이스에 든 ADB 키를 비운다."""
+    fs = w.fs
+    prop = "ro.lineage.version=" + ref.lineage_version
+    require(prop.encode() in fs.read(ref.version_prop).splitlines(), t("build_rom.image.lineage_version"))
+    build_prop = fs.read("/system/build.prop")
+    # 원본과 같게 root 0600, system_file이다.
+    w.put("/system/build.prop", patch_build_prop(build_prop.decode(), args.system_language, args.setup).encode(),
+          0o600, replace=True)
+    # In the 20260105 bases /adb_keys is AOSP's dangling symlink into /product: no keys, nothing to do.
+    if fs.stat("/adb_keys")["type"] == "regular":
+        # This base pre-authorizes its builder's ADB keys. Ship none.
+        w.put("/adb_keys", b"", replace=True)
+
+
+def google_allowlists(fs):
+    """product·system_ext의 Google 권한 목록에 든 패키지. {파티션: 패키지 집합}"""
+    allowlists = {}
+    for partition in ("/system/product", "/system/system_ext"):
+        listing = fs.listdir(f"{partition}/etc/permissions")
+        names = [f"privapp-permissions-google-{n}.xml"
+                 for n in (Path(partition).name.replace("_", "-"), Path(partition).name)]
+        found = [n for n in dict.fromkeys(names) if n in listing]
+        require(len(found) == 1, t("build_rom.google.permission_list", partition=partition))
+        xml = fs.read(f"{partition}/etc/permissions/{found[0]}")
+        allowlists[partition] = {entry.get("package") for entry in
+                                 ET.fromstring(xml).findall("privapp-permissions")}
+    return allowlists
+
+
+def check_google_apps(fs, d8, tmp):
+    """GAPPS 베이스에 든 Google 앱의 패키지 이름과 권한 목록을 확인한다. manifest의 google_packages 항목을 돌려준다."""
+    # These privileged apps are bundled in the GSI's product and system_ext trees.
+    skips = fs.read("/system/system_ext/etc/init/config/skip_mount.cfg").decode().splitlines()
+    require({"/product", "/system_ext"}.issubset(skips), t("build_rom.google.mount_config"))
+    aapt2 = build_tool(d8, "aapt2")
+    note("google")
+    allowlists = google_allowlists(fs)
+    google = {}
+    aapt2_warnings = set()
+    for package, path in GOOGLE_PACKAGES.items():
+        apk = tmp / "package.apk"
+        apk.write_bytes(fs.read(path))
+        result = subprocess.run([aapt2, "dump", "packagename", apk], text=True, capture_output=True)
+        if result.returncode:
+            print(result.stderr, file=sys.stderr)
+            result.check_returncode()
+        # Google 앱의 비공개 리소스 타입(LEMON_… 등)을 aapt2가 모른다는 경고다. 이름 확인에는 영향이 없어 한 줄로 줄인다.
+        aapt2_warnings.update(line.split(": ", 1)[-1] for line in result.stderr.splitlines() if line.strip())
+        partition = path.split("/priv-app/")[0]
+        require(result.stdout.strip() == package and package in allowlists[partition],
+                t("build_rom.google.identity", package=package))
+        google[package] = {"path": path, "sha256": digest(apk)}
+    if aapt2_warnings:
+        print(t("build_rom.google.aapt2_warnings", count=len(aapt2_warnings)), flush=True)
+    return google
+
+
+def edit_image(image, args, variant, stage, tmp, options, build_id, hwtest, layout):
+    """베이스 이미지에 Npay 파일을 넣고 고친다. (넣은 파일의 해시, manifest에 더할 항목)을 돌려준다."""
+    ref = REFERENCES[variant]
+    extra = {}
     with Ext4Image(image) as fs:
-        embedded = {}
-
-        def put(path, data, mode=0o644, label="system_file", replace=False):
-            context = f"u:object_r:{label}:s0".encode() + b"\0"
-            fs.write(path, data, mode, context, replace)
-            fs.flush()
-            st = fs.stat(path)
-            require((st["type"], st["mode"], st["uid"], st["gid"], st["context"]) ==
-                    ("regular", mode, 0, 0, context), t("build_rom.image.metadata", path=path))
-            require(fs.read(path) == data, t("build_rom.image.readback", path=path))
-            embedded[path] = hashlib.sha256(data).hexdigest()
-
-        def mkdir(path):
-            context = b"u:object_r:system_file:s0\0"
-            fs.mkdir(path, 0o755, context)
-            fs.flush()
-            st = fs.stat(path)
-            require((st["type"], st["mode"], st["uid"], st["gid"], st["context"]) ==
-                    ("directory", 0o755, 0, 0, context), t("build_rom.image.metadata", path=path))
-
-        policy_path = SELINUX + "plat_sepolicy.cil"
-        hash_path = SELINUX + "plat_sepolicy_and_mapping.sha256"
-        original = fs.read(policy_path)
-        mapping = fs.read(SELINUX + f"mapping/{ref.mapping}.cil")
-        require(hashlib.sha256(original + mapping).hexdigest() == fs.read(hash_path).decode().strip(),
-                t("build_rom.image.policy_mapping"))
-        rc = render("reader/npay-reader.rc.j2", leds=LEDS)
-        rules = render("reader/reader.cil.j2", leds=LEDS)
-        boot_rules = (TEMPLATES / "boot/npay-boot.cil").read_bytes()  # root 부팅 스크립트 전용 도메인
-        policy = original + b"\n" + rules.encode() + b"\n" + boot_rules
-        contexts = SELINUX + "plat_file_contexts"
-        put(contexts, fs.read(contexts) + b"\n" + (TEMPLATES / "reader/file_contexts").read_bytes(), replace=True)
-        put(policy_path, policy, replace=True)
-        put(hash_path, (hashlib.sha256(policy + mapping).hexdigest() + "\n").encode(), replace=True)
-        put("/system/bin/npay-reader", (stage / "npay-reader").read_bytes(), 0o755, "npay_reader_exec")
-        put("/system/etc/init/npay-reader.rc", rc.encode())
-        put("/system/etc/npay-hardware-sdk.jar", (stage / "npay-hardware-sdk.jar").read_bytes())
-        put("/system/framework/npay-diag.jar", (stage / "npay-diag.jar").read_bytes())
-        put("/system/bin/npay-hw", (TEMPLATES / "tools/npay-hw").read_bytes(), 0o755)
-        for path, data in defaults_scripts(options, build_id).items():
-            put(path, data, 0o755)
-        put("/system/etc/init/npay-defaults.rc", (TEMPLATES / "boot/npay-defaults.rc").read_bytes())
-        ime = None
+        w = ImageWriter(fs)
+        add_selinux_policy(w, ref)
+        add_reader_and_defaults(w, stage, options, build_id)
         if args.ime_apk:
-            apk = args.ime_apk.read_bytes()
-            require(hashlib.sha256(apk).hexdigest() == IME_SHA256, t("build_rom.keyboard.apk_hash"))
-            # A system app's native libraries are loaded from lib/<isa> beside the APK, not extracted.
-            with zipfile.ZipFile(args.ime_apk) as z:
-                libs = {Path(n).name: z.read(n) for n in z.namelist() if n.startswith("lib/arm64-v8a/")}
-            require(libs, t("build_rom.keyboard.apk_no_arm64"))
-            for path in (IME_DIR, IME_DIR + "/lib", IME_DIR + "/lib/arm64"):
-                mkdir(path)
-            put(IME_DIR + "/HeliBoard.apk", apk)
-            for name, data in sorted(libs.items()):
-                put(f"{IME_DIR}/lib/arm64/{name}", data)
-            put(IME_PREFERENCES, keyboard_preferences(args.keyboard_languages))
-            ime = {"package": IME_PACKAGE, "path": IME_DIR + "/HeliBoard.apk", "sha256": IME_SHA256,
-                   "preferences": IME_PREFERENCES, "languages": list(args.keyboard_languages)}
-        hw_test = None
+            extra["keyboard"] = add_keyboard(w, args.ime_apk, args.keyboard_languages)
         if hwtest:
-            mkdir(str(PurePosixPath(HWTEST_APK).parent))  # 이미지 안 경로다. Path면 Windows에서 \system\etc가 된다
-            put(HWTEST_APK, hwtest.read_bytes())
-            hw_test = {"package": HWTEST_PACKAGE, "path": HWTEST_APK, "sha256": digest(hwtest),
-                       "install": "npay-defaults: pm install -r -g, once per build"}
-        mkdir(LAUNCHER_LAYOUT_DIR)
-        put(LAUNCHER_LAYOUT_DIR + "/NpayLauncherLayout.apk", layout.read_bytes())
-        prop = "ro.lineage.version=" + ref.lineage_version
-        require(prop.encode() in fs.read(ref.version_prop).splitlines(), t("build_rom.image.lineage_version"))
-        build_prop = fs.read("/system/build.prop")
-        # 원본과 같게 root 0600, system_file이다.
-        put("/system/build.prop", patch_build_prop(build_prop.decode(), args.system_language, args.setup).encode(),
-            0o600, replace=True)
-        # In the 20260105 bases /adb_keys is AOSP's dangling symlink into /product: no keys, nothing to do.
-        if fs.stat("/adb_keys")["type"] == "regular":
-            # This base pre-authorizes its builder's ADB keys. Ship none.
-            put("/adb_keys", b"", replace=True)
-        google = {}
+            extra["hw_test"] = add_hwtest(w, hwtest)
+        w.mkdir(LAUNCHER_LAYOUT_DIR)
+        w.put(LAUNCHER_LAYOUT_DIR + "/NpayLauncherLayout.apk", layout.read_bytes())
+        patch_system_props(w, ref, args)
         if variant.startswith("gapps"):
-            # These privileged apps are bundled in the GSI's product and system_ext trees.
-            skips = fs.read("/system/system_ext/etc/init/config/skip_mount.cfg").decode().splitlines()
-            require({"/product", "/system_ext"}.issubset(skips), t("build_rom.google.mount_config"))
-            aapt2 = Path(shutil.which(str(args.d8)) or args.d8).resolve().with_name(
-                "aapt2.exe" if os.name == "nt" else "aapt2")
-            note("google")
-            allowlists = {}
-            aapt2_warnings = set()
-            for partition in ("/system/product", "/system/system_ext"):
-                listing = fs.listdir(f"{partition}/etc/permissions")
-                names = [f"privapp-permissions-google-{n}.xml"
-                         for n in (Path(partition).name.replace("_", "-"), Path(partition).name)]
-                found = [n for n in dict.fromkeys(names) if n in listing]
-                require(len(found) == 1, t("build_rom.google.permission_list", partition=partition))
-                xml = fs.read(f"{partition}/etc/permissions/{found[0]}")
-                allowlists[partition] = {entry.get("package") for entry in
-                                         ET.fromstring(xml).findall("privapp-permissions")}
-            for package, path in GOOGLE_PACKAGES.items():
-                apk = tmp / "package.apk"
-                apk.write_bytes(fs.read(path))
-                result = subprocess.run([aapt2, "dump", "packagename", apk], text=True, capture_output=True)
-                if result.returncode:
-                    print(result.stderr, file=sys.stderr)
-                    result.check_returncode()
-                # Google 앱의 비공개 리소스 타입(LEMON_… 등)을 aapt2가 모른다는 경고다. 이름 확인에는 영향이 없어 한 줄로 줄인다.
-                aapt2_warnings.update(line.split(": ", 1)[-1] for line in result.stderr.splitlines() if line.strip())
-                partition = path.split("/priv-app/")[0]
-                require(result.stdout.strip() == package and package in allowlists[partition],
-                        t("build_rom.google.identity", package=package))
-                google[package] = {"path": path, "sha256": digest(apk)}
-            if aapt2_warnings:
-                print(t("build_rom.google.aapt2_warnings", count=len(aapt2_warnings)), flush=True)
+            google = check_google_apps(fs, args.d8, tmp)
+            if google:
+                extra["google_packages"] = google
         note("check")
         fs.check()
+    return w.embedded, extra
+
+
+def check_filesystem(image):
+    """e2fsck -fn으로 확인한다. Windows에는 e2fsck가 없어 자체 검사(Ext4Image.check)로 대신한다."""
     e2fsck = shutil.which("e2fsck")
     if e2fsck:
         subprocess.run([e2fsck, "-fn", image], check=True)
@@ -469,29 +541,46 @@ def build(args, stage, tmp):
         # Windows에는 e2fsck가 없다. 위의 자체 검사(비트맵과 빈 개수, 디스크립터 체크섬)와 읽기 대조로 대신한다.
         require(os.name == "nt", t("build_rom.check.no_e2fsck"))
         print(t("build_rom.check.self_check_only"), file=sys.stderr)
+
+
+def build(args, stage, tmp):
+    image = stage / "system.img"
+    variant, base_sha = copy_base(args.base, image)
+    options = build_options(args, variant)
+    fs_size = strip_avb_footer(image)
+    compile_hardware(stage, args, tmp)
+    hwtest = build_hwtest(stage, args, tmp) if args.hw_test == "include" else None
+    layout = build_launcher_layout(stage, args, tmp)
+    build_id = compute_build_id(base_sha, options, args, stage, hwtest, layout)
+    note("image")
+    embedded, extra = edit_image(image, args, variant, stage, tmp, options, build_id, hwtest, layout)
+    check_filesystem(image)
     note("hash_result")
     manifest = {"profile": PROFILE, "variant": variant, "base_sha256": base_sha, "system_sha256": digest(image),
                 "system_bytes": fs_size, "embedded_sha256": embedded, "options": options, "build_id": build_id}
-    if google:
-        manifest["google_packages"] = google
-    if ime:
-        manifest["keyboard"] = ime
-    if hw_test:
-        manifest["hw_test"] = hw_test
+    # 선택 항목은 예전과 같은 순서(google_packages, keyboard, hw_test)로 넣는다.
+    for key in ("google_packages", "keyboard", "hw_test"):
+        if key in extra:
+            manifest[key] = extra[key]
     manifest["launcher_layout"] = {"package": "kr.npay.connect.launcherlayout",
                                    "path": LAUNCHER_LAYOUT_DIR + "/NpayLauncherLayout.apk", "sha256": digest(layout)}
     (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
-def main():
-    p = argparse.ArgumentParser(description=t("build_rom.help.description"))
-    p.add_argument("--base", required=True, type=Path, help=t("build_rom.help.base"))
-    p.add_argument("--out", required=True, type=Path, help=t("build_rom.help.out"))
-    p.add_argument("--ndk", type=Path, default=Path(os.environ.get("ANDROID_NDK_HOME", ".")), help=t("build_rom.help.ndk"))
+def add_tool_arguments(p):
+    """--android-jar, --d8, --kotlinc. build_hwtest.py도 같은 인자를 쓴다."""
     p.add_argument("--android-jar", type=Path, default=Path(os.environ.get("ANDROID_HOME", ".")) /
                    "platforms/android-35/android.jar", help=t("build_rom.help.android_jar"))
     p.add_argument("--d8", default="d8", help=t("build_rom.help.d8"))
     p.add_argument("--kotlinc", default="kotlinc", help=t("build_rom.help.kotlinc"))
+
+
+def arg_parser():
+    p = argparse.ArgumentParser(description=t("build_rom.help.description"))
+    p.add_argument("--base", required=True, type=Path, help=t("build_rom.help.base"))
+    p.add_argument("--out", required=True, type=Path, help=t("build_rom.help.out"))
+    p.add_argument("--ndk", type=Path, default=Path(os.environ.get("ANDROID_NDK_HOME", ".")), help=t("build_rom.help.ndk"))
+    add_tool_arguments(p)
     p.add_argument("--ime-apk", type=Path, help=t("build_rom.help.ime_apk"))
     o = p.add_argument_group(t("build_rom.help.options"))
     o.add_argument("--lineage", choices=list(LINEAGE_VERSIONS), help=t("build_rom.help.lineage"))
@@ -505,7 +594,11 @@ def main():
     o.add_argument("--setup", choices=["normal", "skip"], default="normal", help=t("build_rom.help.setup"))
     p.add_argument("--hw-test-keystore", type=Path, default=HWTEST_KEYSTORE, metavar="P12",
                    help=t("build_rom.help.hw_test_keystore"))
-    args = p.parse_args()
+    return p
+
+
+def main():
+    args = arg_parser().parse_args()
     target = args.out.resolve()
     require(not target.exists(), t("build_rom.out_exists"))
     target.parent.mkdir(parents=True, exist_ok=True)

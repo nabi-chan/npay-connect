@@ -24,6 +24,21 @@ def _copy(src, dst, tick, done, total):
     return done
 
 
+def _hash(src, tick, done, total):
+    """열린 파일 src의 SHA-256(hex)과 늘어난 done. 읽을 때마다 tick(done, total)을 부른다."""
+    h = hashlib.sha256()
+    for chunk in iter(lambda: src.read(CHUNK), b""):
+        h.update(chunk)
+        done += len(chunk)
+        tick(done, total)
+    return h.hexdigest(), done
+
+
+def _refuse_existing(path):
+    if path.exists():
+        raise ValueError(f"이미 있다: {path}")
+
+
 def _kernel32():
     import ctypes
     from ctypes import wintypes
@@ -123,47 +138,23 @@ def write_sums(folder, names, tick):
     total = sum(f.stat().st_size for f in files)
     done, lines = 0, []
     for f in files:
-        h = hashlib.sha256()
         with f.open("rb") as src:
-            for chunk in iter(lambda: src.read(CHUNK), b""):
-                h.update(chunk)
-                done += len(chunk)
-                tick(done, total)
-        lines.append(f"{h.hexdigest()}  {f.name}\n")
+            digest, done = _hash(src, tick, done, total)
+        lines.append(f"{digest}  {f.name}\n")
     target.write_text("".join(lines), encoding="utf-8")
 
 
 def make_zip(folder, dest, tick_zip, tick_verify):
     """세션 폴더를 zip으로 묶고, 다시 읽어 SHA256SUMS와 대조한 뒤에만 최종 이름으로 옮긴다."""
     folder, dest = Path(folder), Path(dest)
-    if dest.exists():
-        raise ValueError(f"이미 있다: {dest}")
+    _refuse_existing(dest)
     # .state(mtkclient 접속 상태), .DS_Store 같은 숨은 파일은 넣지 않는다.
     files = sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith("."))
     total = sum(p.stat().st_size for p in files)
     part = dest.with_name(dest.name + ".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    done = 0
-    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
-        for p in files:
-            info = zipfile.ZipInfo.from_file(p, f"{dest.stem}/{p.relative_to(folder).as_posix()}")
-            info.compress_type = zipfile.ZIP_DEFLATED
-            with p.open("rb") as src, zf.open(info, "w", force_zip64=True) as out:
-                done = _copy(src, out, tick_zip, done, total)
-    sums = read_sums(folder)
-    done, bad = 0, None
-    with zipfile.ZipFile(part) as zf:
-        for info in zf.infolist():
-            name = info.filename.split("/", 1)[1]
-            h = hashlib.sha256()
-            with zf.open(info) as src:  # zipfile이 끝에서 CRC를 확인한다.
-                for chunk in iter(lambda: src.read(CHUNK), b""):
-                    h.update(chunk)
-                    done += len(chunk)
-                    tick_verify(done, total)
-            if name in sums and h.hexdigest() != sums[name]:
-                bad = name
-                break
+    _write_zip(part, folder, files, dest.stem, tick_zip, total)
+    bad = _first_mismatch(part, read_sums(folder), tick_verify, total)
     if bad:  # Windows는 열려 있는 파일을 지울 수 없어 zip을 닫은 뒤에 지운다.
         part.unlink()
         raise ValueError(f"zip 안의 {bad}이 SHA256SUMS 기록과 다르다. zip을 지웠다.")
@@ -171,11 +162,34 @@ def make_zip(folder, dest, tick_zip, tick_verify):
     return dest
 
 
+def _write_zip(part, folder, files, top, tick, total):
+    """files를 zip(part)의 top/ 아래에 folder 기준 상대 경로로 넣는다."""
+    done = 0
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+        for p in files:
+            info = zipfile.ZipInfo.from_file(p, f"{top}/{p.relative_to(folder).as_posix()}")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with p.open("rb") as src, zf.open(info, "w", force_zip64=True) as out:
+                done = _copy(src, out, tick, done, total)
+
+
+def _first_mismatch(part, sums, tick, total):
+    """zip을 다시 읽어 SHA256SUMS 기록(sums)과 다른 첫 파일 이름. 모두 맞으면 None."""
+    done = 0
+    with zipfile.ZipFile(part) as zf:
+        for info in zf.infolist():
+            name = info.filename.split("/", 1)[1]
+            with zf.open(info) as src:  # zipfile이 끝에서 CRC를 확인한다.
+                digest, done = _hash(src, tick, done, total)
+            if name in sums and digest != sums[name]:
+                return name
+    return None
+
+
 def unzip(zip_path, dest, tick):
     """zip을 <dest>.part에 풀어 <dest>로 옮기고, emmc_user_full.bin이 있는 폴더를 돌려준다."""
     dest = Path(dest).resolve()
-    if dest.exists():
-        raise ValueError(f"이미 있다: {dest}")
+    _refuse_existing(dest)
     part = dest.with_name(dest.name + ".part")
     shutil.rmtree(part, ignore_errors=True)
     with zipfile.ZipFile(zip_path) as zf:
@@ -210,8 +224,7 @@ def extract_7z(archive, dest, tick):
         raise ValueError(f"7z 안의 .img가 하나가 아니다: {[e.filename for e in entries]}")
     entry = entries[0]
     final = dest / Path(entry.filename).name
-    if final.exists():
-        raise ValueError(f"이미 있다: {final}")
+    _refuse_existing(final)
     tmp = dest / ".extract-tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     out = tmp / entry.filename

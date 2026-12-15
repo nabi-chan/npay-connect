@@ -3,35 +3,39 @@
 흐름(core.Flow)은 작업 스레드에서 돈다. 질문은 신호로 메인 스레드에 넘겨 대화상자로 묻고, 답이 올 때까지
 작업 스레드가 기다린다. 화면 갱신도 모두 신호로 넘긴다.
 
-모양은 Fusion 스타일 위에 THEMES의 색 토큰으로 만든 스타일시트를 얹는다. 그래서 macOS와 Windows에서 같게
-보인다. OS의 색상 모드(다크·라이트)를 따르고, NPAY_THEME=dark|light로 정할 수도 있다.
+테마(색 토큰, 글꼴, 스타일시트)는 gui_theme, 작은 부품은 gui_widgets, 대화상자는 gui_dialogs에 있다.
 
 창이 켜져 있는 동안 app.session의 세션 서버를 열어 터미널(app.cli)이 상태를 보고, 질문에 답하고,
 시작·멈춤을 할 수 있게 한다. 터미널이 답하면 열려 있던 대화상자는 닫힌다.
 문구는 app/locales의 main·dialog·guide 화면에 있다. 창에서 언어를 바꾸면 work/settings.json에 남긴다.
 """
-import html
 import json
 import math
 import os
 import re
+import signal
 import sys
-import tempfile
 import threading
 import time
 import traceback
-from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, QSizeF, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import (
-    QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap,
-    QTextBlockFormat, QTextCharFormat, QTextCursor,
-)
+from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QSizePolicy, QStackedWidget, QStyle, QStyleFactory, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMainWindow, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from . import core, env, session
+from . import core, env, folders, runner, session, toolchain
+from .gui_dialogs import (
+    ChooseDialog, ChooseManyDialog, MessageDialog, OptionsDialog, PathDialog, TextDialog, check_answer,
+    describe_question, yes_no_buttons,
+)
+from .gui_theme import THEMES, TOKENS, apply_theme, app_icon, app_pixmap, motion_allowed, mono_font
+from .gui_widgets import (
+    CURRENT_ROLE, NUMBER_ROLE, STATE_ROLE, STEP_ROLE, HintLabel, LogView, NoticePanel, StepDelegate, card,
+    insert_linked, make_button, named_label, progress_bar, set_linked_text, state_label, wrap_label,
+)
 from .i18n import LANGUAGES, language, set_language, t
 from .ui import UI, Abort, Cancelled
 
@@ -39,330 +43,10 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LOG_FILE = core.ROOT / "work" / "gui.log"
 LOGS_DIR = core.ROOT / "work" / "logs"  # 창 기록. 시리얼 같은 단말 정보가 들어갈 수 있어 저장소 밖(gitignore)에 둔다.
 
-# 색 토큰. 컴포넌트는 hex를 직접 쓰지 않고 이 이름만 쓴다.
-# 재료는 단말의 카드 리더 LED(MSR 파랑, IC 초록)와 어댑터를 다시 꽂는 손작업(앰버)이다.
-# 글자 대비는 바탕(bench·panel) 위에서 4.5:1 이상이다. 라이트의 초록 바탕 버튼 글자는 흰색이면 3.5:1이라 ink를 쓴다.
-# edge는 입력 칸 테두리(3:1), amber_ink는 앰버를 글자로 쓸 때의 색이다.
-THEMES = {
-    "light": {
-        "bench": "#EEF0F3", "panel": "#FFFFFF", "well": "#F6F7F9",
-        "ink": "#1B1F27", "muted": "#5E6673", "faint": "#A3AAB5",
-        "rule": "#D5DAE1", "edge": "#8A929F", "hover": "#E4E7EC",
-        "blue": "#2C5BFF", "blue_soft": "#E8EEFF", "selection": "#CCD8FF",
-        "green": "#149E5B", "green_hover": "#1DB06A", "green_pressed": "#118A4F", "on_green": "#1B1F27",
-        "amber": "#C98200", "amber_soft": "#FFF3D6", "amber_ink": "#8A5A00",
-        "red": "#D23B3B", "red_soft": "#FDECEC", "on_red": "#FFFFFF",
-    },
-    "dark": {
-        "bench": "#16191F", "panel": "#1E2229", "well": "#191C22",
-        "ink": "#E6E9EE", "muted": "#9AA3B0", "faint": "#5C6470",
-        "rule": "#2D333C", "edge": "#646D7B", "hover": "#272C35",
-        "blue": "#6E8CFF", "blue_soft": "#252E4A", "selection": "#2F3D6B",
-        "green": "#2FC07A", "green_hover": "#4ACD8C", "green_pressed": "#27A468", "on_green": "#16191F",
-        "amber": "#F0B43C", "amber_soft": "#2E2512", "amber_ink": "#F0B43C",
-        "red": "#F0645A", "red_soft": "#3A2224", "on_red": "#16191F",
-    },
-}
-TOKENS = dict(THEMES["light"])  # apply_theme()가 고른 토큰으로 바꾼다.
 
-STEP_ROLE, STATE_ROLE, CURRENT_ROLE, NUMBER_ROLE = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2, Qt.UserRole + 3
-
-
-
-# ------------------------------------------------------------------ 테마
-
-_FAMILIES = {}
-
-
-def families(*candidates):
-    """설치된 글꼴만 남긴다. 없는 이름을 넘기면 Qt가 글꼴 목록 전체를 다시 훑느라 느려진다."""
-    if candidates not in _FAMILIES:
-        installed = set(QFontDatabase.families())
-        _FAMILIES[candidates] = [f for f in candidates if f in installed]
-    return _FAMILIES[candidates]
-
-
-# 글자 크기 배율. 이 다섯 값만 쓴다.
-SIZE_SMALL, SIZE_BODY, SIZE_LEAD, SIZE_HEAD, SIZE_HERO = 12, 14, 17, 21, 26
-
-
-def ui_font(pixel=SIZE_BODY, weight=QFont.Normal):
-    """시스템 산세리프. 라틴은 SF(macOS)·Segoe UI(Windows), 한글은 Apple SD Gothic Neo·맑은 고딕으로 채운다."""
-    font = QFont()
-    found = families(".AppleSystemUIFont", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic",
-                     "Noto Sans CJK KR", "Noto Sans KR")
-    if found:
-        font.setFamilies(found)
-    font.setPixelSize(pixel)
-    font.setWeight(weight)
-    return font
-
-
-def mono_font(pixel=13, weight=QFont.Normal):
-    """기록(로그) 전용 고정폭."""
-    font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
-    font.setFamilies(families("Menlo", "Consolas", font.family())
-                     + families("Apple SD Gothic Neo", "Malgun Gothic"))
-    font.setStyleHint(QFont.Monospace)
-    font.setPixelSize(pixel)
-    font.setWeight(weight)
-    return font
-
-
-def detect_scheme():
-    """OS의 색상 모드를 따른다. 라이트가 기본이고, OS가 다크라고 할 때만 다크를 쓴다."""
-    forced = os.environ.get("NPAY_THEME", "").lower()
-    if forced in THEMES:
-        return forced
-    try:
-        if QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark:
-            return "dark"
-    except AttributeError:  # Qt 6.5 이전
-        pass
-    return "light"
-
-
-def motion_allowed():
-    """진행 중 LED의 깜빡임. OS의 '동작 줄이기'나 NPAY_MOTION=off면 끈다."""
-    if os.environ.get("NPAY_MOTION", "").lower() in ("off", "0", "no"):
-        return False
-    try:
-        hints = QGuiApplication.styleHints()  # 이름에 묶어 두어야 accessibility()가 먼저 지워지지 않는다
-        return hints.accessibility().motionPreference() != Qt.MotionPreference.ReducedMotion
-    except (AttributeError, RuntimeError):  # Qt 6.10 이전
-        return True
-
-
-def stylesheet(tk):
-    # 간격은 4의 배수. 둥근 모서리는 조작 요소(6px)에만 두고, 할 일 패널(10px)은 NoticePanel이 직접 그린다.
-    # 패널과 막대, 단계 LED는 각지게 둔다.
-    return f"""
-QMainWindow {{ background: {tk['bench']}; }}
-QDialog {{ background: {tk['panel']}; }}
-QWidget {{ color: {tk['ink']}; }}
-QToolTip {{ background: {tk['panel']}; color: {tk['ink']}; border: 1px solid {tk['edge']}; padding: 6px 8px; }}
-QLabel#title {{ font-size: {SIZE_LEAD}px; font-weight: 700; }}
-QLabel#startTitle {{ font-size: {SIZE_HERO}px; font-weight: 700; }}
-QLabel#fieldLabel {{ font-weight: 700; color: {tk['ink']}; }}
-QLabel#stepIndex {{ color: {tk['muted']}; font-size: {SIZE_HEAD}px; }}
-QLabel#stepTitle {{ font-size: {SIZE_HEAD}px; font-weight: 700; }}
-QLabel#eta {{ font-size: {SIZE_BODY}px; font-weight: 600; }}
-QLabel#muted, QLabel#help, QLabel#hint {{ color: {tk['muted']}; font-size: {SIZE_SMALL}px; }}
-QLabel#question {{ font-size: {SIZE_LEAD}px; font-weight: 700; }}
-QLabel#field {{ font-weight: 600; }}
-QLabel#taskLabel {{ font-weight: 600; }}
-QLabel#noticeTitle {{ color: {tk['amber_ink']}; font-size: {SIZE_SMALL}px; font-weight: 700; }}
-QLabel#taskInfo {{ color: {tk['muted']}; }}
-QLabel#message {{ font-size: {SIZE_BODY}px; }}
-QLabel#messageDanger {{ font-size: {SIZE_BODY}px; color: {tk['red']}; font-weight: 600; }}
-
-QFrame#panel {{ background: {tk['panel']}; border: 1px solid {tk['rule']}; }}
-QFrame#rule {{ background: {tk['rule']}; border: none; }}
-
-QProgressBar {{ background: {tk['rule']}; border: none; }}
-QProgressBar::chunk {{ background: {tk['blue']}; }}
-QLabel#workInfo {{ color: {tk['muted']}; font-size: {SIZE_SMALL}px; }}
-
-QPlainTextEdit#log {{ background: {tk['well']}; color: {tk['ink']}; border: 1px solid {tk['rule']};
-    border-radius: 6px; padding: 8px; selection-background-color: {tk['selection']}; selection-color: {tk['ink']}; }}
-
-QListWidget#steps {{ background: transparent; border: none; outline: none; }}
-QListWidget#multi {{ background: {tk['panel']}; border: 1px solid {tk['edge']}; border-radius: 6px;
-    padding: 4px; outline: none; }}
-QListWidget#multi:focus {{ border: 2px solid {tk['blue']}; padding: 3px; }}
-
-QPushButton {{ background: {tk['panel']}; color: {tk['ink']}; border: 1px solid {tk['rule']};
-    border-radius: 6px; padding: 0 16px; min-height: 34px; font-weight: 600; }}
-QPushButton:hover {{ background: {tk['hover']}; }}
-QPushButton:pressed {{ background: {tk['rule']}; }}
-QPushButton:focus {{ border: 2px solid {tk['blue']}; padding: 0 15px; }}
-QPushButton:disabled {{ color: {tk['faint']}; background: transparent; border: 1px solid {tk['rule']}; }}
-QPushButton#primary {{ background: {tk['green']}; color: {tk['on_green']}; border: 1px solid {tk['green']};
-    font-weight: 700; }}
-QPushButton#primary:hover {{ background: {tk['green_hover']}; border-color: {tk['green_hover']}; }}
-QPushButton#primary:pressed {{ background: {tk['green_pressed']}; }}
-QPushButton#primary:focus {{ border: 2px solid {tk['blue']}; padding: 0 15px; }}
-QPushButton#primary:disabled {{ background: transparent; color: {tk['faint']}; border: 1px solid {tk['rule']}; }}
-QPushButton#danger {{ color: {tk['red']}; border: 1px solid {tk['red']}; }}
-QPushButton#danger:hover {{ background: {tk['red_soft']}; }}
-QPushButton#danger:focus {{ border: 2px solid {tk['blue']}; padding: 0 15px; }}
-QPushButton#danger:disabled {{ color: {tk['faint']}; border: 1px solid {tk['rule']}; background: transparent; }}
-QFrame#segmented {{ background: {tk['panel']}; border: 1px solid {tk['rule']}; border-radius: 6px; }}
-QPushButton#segment {{ background: transparent; min-height: 26px; padding: 0 12px; border: 1px solid transparent;
-    border-radius: 4px; font-weight: 600; color: {tk['muted']}; }}
-QPushButton#segment:hover {{ color: {tk['ink']}; }}
-QPushButton#segment:checked {{ background: {tk['hover']}; color: {tk['ink']}; font-weight: 700; }}
-QPushButton#segment:focus {{ border: 2px solid {tk['blue']}; padding: 0 11px; }}
-
-QLineEdit {{ background: {tk['panel']}; color: {tk['ink']}; border: 1px solid {tk['edge']};
-    border-radius: 6px; padding: 0 10px; min-height: 36px; selection-background-color: {tk['selection']};
-    selection-color: {tk['ink']}; }}
-QLineEdit:focus {{ border: 2px solid {tk['blue']}; padding: 0 9px; }}
-
-QComboBox {{ background: {tk['panel']}; color: {tk['ink']}; border: 1px solid {tk['edge']};
-    border-radius: 6px; padding: 0 36px 0 10px; min-height: 38px; }}
-QComboBox:focus, QComboBox:on {{ border: 2px solid {tk['blue']}; padding: 0 35px 0 9px; }}
-QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 36px; border: none; }}
-QComboBox::down-arrow {{ image: none; width: 0; height: 0; border: none; }}
-QComboBox QAbstractItemView {{ background: {tk['panel']}; color: {tk['ink']}; border: 1px solid {tk['edge']};
-    padding: 4px; selection-background-color: {tk['selection']}; selection-color: {tk['ink']}; outline: 0; }}
-QComboBox QAbstractItemView::item {{ min-height: 32px; padding: 0 8px; }}
-QComboBox QAbstractItemView::item:hover {{ background: {tk['hover']}; }}
-
-QFrame#choice {{ background: {tk['panel']}; border: 1px solid {tk['rule']}; border-radius: 6px; }}
-QFrame#choice:hover {{ border-color: {tk['edge']}; }}
-QFrame#choice[checked="true"] {{ background: {tk['blue_soft']}; border: 1px solid {tk['blue']}; }}
-QFrame#choice[focused="true"] {{ border: 2px solid {tk['blue']}; }}
-QFrame#choice QLabel {{ background: transparent; border: none; }}
-QRadioButton {{ background: transparent; spacing: 0; }}
-QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 9px; border: 2px solid {tk['edge']};
-    background: {tk['panel']}; }}
-QRadioButton::indicator:checked {{ width: 8px; height: 8px; border: 5px solid {tk['blue']}; background: {tk['panel']}; }}
-
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {tk['edge']}; border-radius: 3px; min-height: 32px; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {tk['edge']}; border-radius: 3px; min-width: 32px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
-QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-"""
-
-
-def palette(tk):
-    p = QPalette()
-    for role, key in [(QPalette.Window, "bench"), (QPalette.WindowText, "ink"), (QPalette.Base, "panel"),
-                      (QPalette.AlternateBase, "well"), (QPalette.Text, "ink"), (QPalette.Button, "panel"),
-                      (QPalette.ButtonText, "ink"), (QPalette.ToolTipBase, "panel"), (QPalette.ToolTipText, "ink"),
-                      (QPalette.Highlight, "selection"), (QPalette.HighlightedText, "ink"),
-                      (QPalette.PlaceholderText, "muted"), (QPalette.Link, "blue"), (QPalette.Mid, "rule"),
-                      (QPalette.Dark, "edge")]:
-        p.setColor(role, QColor(tk[key]))
-    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
-        p.setColor(QPalette.Disabled, role, QColor(tk["faint"]))
-    return p
-
-
-def apply_theme(app, scheme=None):
-    scheme = scheme or detect_scheme()
-    TOKENS.clear()
-    TOKENS.update(THEMES[scheme])
-    app.setStyle(QStyleFactory.create("Fusion"))
-    app.setFont(ui_font())
-    app.setPalette(palette(TOKENS))
-    app.setStyleSheet(stylesheet(TOKENS))
-    app.setProperty("npay_theme", scheme)
-    return scheme
-
-
-def theme():
-    return TOKENS
-
-
-# 앱 표시: Npay Connect 단말을 줄인 모양. 세로 몸체, 왼쪽 큰 화면과 위쪽 카메라 두 개, 오른쪽 레일의
-# 긴 MSR 홈(파랑)과 그 아래 IC 카드 슬롯(초록), 아래쪽 가운데 홈. 홈 색은 카드 리더 LED(MSR 파랑, IC 초록)를 따른다.
-MARK_COLORS = {"body": THEMES["light"]["green"], "device": "#4A4F57", "screen": "#15171B",
-               "camera": "#3A3F47", "msr": "#6E8CFF", "ic": "#2FC07A", "groove": "#2A2E34"}
-
-
-def paint_app_mark(painter, size):
-    """앱 표시. 외부 그림 파일 없이 그리고, 테마와 상관없이 같은 색이다. 작은 크기에서는 디테일을 뺀다."""
-    s = float(size)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(MARK_COLORS["body"]))
-    painter.drawRoundedRect(QRectF(0, 0, s, s), s * 0.22, s * 0.22)
-    # 단말 몸체: 세로로 긴 둥근 사각형
-    body = QRectF(s * 0.22, s * 0.12, s * 0.56, s * 0.76)
-    painter.setBrush(QColor(MARK_COLORS["device"]))
-    painter.drawRoundedRect(body, s * 0.07, s * 0.07)
-    # 화면: 몸체 왼쪽의 대부분
-    screen = QRectF(body.left() + s * 0.035, body.top() + s * 0.035, body.width() * 0.70, body.height() - s * 0.10)
-    painter.setBrush(QColor(MARK_COLORS["screen"]))
-    painter.drawRoundedRect(screen, s * 0.035, s * 0.035)
-    # 오른쪽 레일: 위에서 내려오는 긴 MSR 홈과 그 아래 IC 슬롯
-    rail_x = (screen.right() + body.right()) / 2
-    groove = max(1.0, s * 0.035)
-    painter.setPen(QPen(QColor(MARK_COLORS["msr"]), groove, Qt.SolidLine, Qt.FlatCap))
-    painter.drawLine(QPointF(rail_x, body.top()), QPointF(rail_x, body.top() + body.height() * 0.48))
-    if size >= 24:
-        painter.setPen(QPen(QColor(MARK_COLORS["ic"]), groove, Qt.SolidLine, Qt.RoundCap))
-        painter.drawLine(QPointF(rail_x, body.top() + body.height() * 0.62),
-                         QPointF(rail_x, body.top() + body.height() * 0.82))
-    if size >= 32:  # 화면 위쪽 카메라 두 개
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(MARK_COLORS["camera"]))
-        r = s * 0.018
-        y = screen.top() + s * 0.045
-        for fx in (0.38, 0.62):
-            painter.drawEllipse(QPointF(screen.left() + screen.width() * fx, y), r, r)
-    if size >= 48:  # 아래쪽 가운데 홈
-        painter.setPen(QPen(QColor(MARK_COLORS["groove"]), s * 0.012, Qt.SolidLine, Qt.RoundCap))
-        y = body.bottom() - s * 0.03
-        painter.drawLine(QPointF(screen.center().x() - s * 0.04, y), QPointF(screen.center().x() + s * 0.04, y))
-
-
-def app_pixmap(size, ratio=1.0):
-    pixmap = QPixmap(int(size * ratio), int(size * ratio))
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.scale(ratio, ratio)
-    paint_app_mark(painter, size)
-    painter.end()
-    pixmap.setDevicePixelRatio(ratio)
-    return pixmap
-
-
-def app_icon():
-    """창·작업 표시줄 아이콘."""
-    icon = QIcon()
-    for size in (16, 24, 32, 48, 64, 128, 256):
-        icon.addPixmap(app_pixmap(size))
-    return icon
-
-
-def paint_warning(painter, s, color):
-    """경고 삼각형. 색 토큰 이름(color)으로 칠하고 느낌표는 패널색으로 뚫는다."""
-    painter.setRenderHint(QPainter.Antialiasing)
-    tri = QPainterPath(QPointF(s / 2, s * 0.08))
-    tri.lineTo(s * 0.96, s * 0.90)
-    tri.lineTo(s * 0.04, s * 0.90)
-    tri.closeSubpath()
-    painter.setPen(QPen(QColor(TOKENS[color]), s * 0.08, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    painter.setBrush(QColor(TOKENS[color]))
-    painter.drawPath(tri)
-    painter.setPen(QPen(QColor(TOKENS["panel"]), s * 0.11, Qt.SolidLine, Qt.RoundCap))
-    painter.drawLine(QPointF(s / 2, s * 0.38), QPointF(s / 2, s * 0.60))
-    painter.drawPoint(QPointF(s / 2, s * 0.76))
-
-
-def paint_message_icon(painter, s, kind):
-    """알림 대화상자의 아이콘. info 초록 체크 원, question 파랑 물음표 원, warning 앰버 삼각형, danger 빨강 삼각형."""
-    if kind in ("warning", "danger"):
-        paint_warning(painter, s, "amber" if kind == "warning" else "red")
-        return
-    if kind == "info":
-        paint_step_icon(painter, QRectF(0, 0, s, s), "done")
-        return
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(TOKENS["blue"]))
-    painter.drawEllipse(QRectF(0, 0, s, s))
-    painter.setPen(QColor(TOKENS["panel"]))
-    painter.setFont(ui_font(int(s * 0.68), QFont.Bold))
-    painter.drawText(QRectF(0, 0, s, s), Qt.AlignCenter, "?")
-    painter.restore()
-
-
-def message_pixmap(size, kind, ratio=1.0):
-    pixmap = QPixmap(int(size * ratio), int(size * ratio))
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.scale(ratio, ratio)
-    paint_message_icon(painter, float(size), kind)
-    painter.end()
-    pixmap.setDevicePixelRatio(ratio)
-    return pixmap
+def step_words(step):
+    """문구의 {number}, {title} 자리표시자에 넣을 단계 번호(1부터)와 제목."""
+    return {"number": core.STEP_NAMES.index(step) + 1, "title": core.step_title(step)}
 
 
 # ------------------------------------------------------------------ 작업 스레드
@@ -458,8 +142,7 @@ class Worker(QThread):
             flow.run_flow(start, single=single)
             self.uninstall = flow.uninstall_pending
             if single and flow.next_step() != "finished":
-                self.finished_with.emit("step", t("main.finished_step", number=core.STEP_NAMES.index(start) + 1,
-                                                  title=core.step_title(start)))
+                self.finished_with.emit("step", t("main.finished_step", **step_words(start)))
                 return
             self.finished_with.emit("done", t("main.finished_all"))
         except Cancelled:
@@ -469,774 +152,6 @@ class Worker(QThread):
         except Exception as exc:  # 예상하지 못한 오류도 창에 보여 주고 체크포인트는 남긴다.
             log_failure("worker")
             self.finished_with.emit("error", f"{type(exc).__name__}: {exc}")
-
-
-# ------------------------------------------------------------------ 작은 부품
-
-# OS 임시 폴더 아래 경로는 길고 읽기 어렵다. 화면에는 <임시 폴더>/…로 줄이고 누르면 그 폴더를 연다.
-# 경로는 공백, 따옴표, 괄호, 한글(조사)에서 끝난다. 끝의 마침표와 쌍점은 문장 부호로 본다.
-PATH_TAIL = r"(?P<rest>[/\\][^\s'\"<>()\[\]{},;\u3131-\u318e\uac00-\ud7a3]*)?(?![A-Za-z0-9_-])"
-
-
-def temp_path_pattern():
-    base = tempfile.gettempdir()
-    prefixes = sorted({base.rstrip("/\\"), os.path.realpath(base).rstrip("/\\")}, key=len, reverse=True)
-    flags = re.IGNORECASE if os.name == "nt" else 0
-    return re.compile("(?:" + "|".join(map(re.escape, prefixes)) + ")" + PATH_TAIL, flags)
-
-
-def split_temp_paths(text):
-    """text를 (보일 글자, 열 경로 또는 None) 조각으로 나눈다. 임시 폴더 경로는 <임시 폴더>/…로 줄인다."""
-    parts, last = [], 0
-    for m in temp_path_pattern().finditer(text):
-        rest = (m.group("rest") or "").rstrip(".:")
-        end = m.end("rest") - (len(m.group("rest")) - len(rest)) if m.group("rest") else m.end()
-        if m.start() > last:
-            parts.append((text[last:m.start()], None))
-        parts.append((t("main.temp_folder") + rest, text[m.start():end]))
-        last = end
-    if last < len(text):
-        parts.append((text[last:], None))
-    return parts
-
-
-def shorten_temp_paths(text):
-    return "".join(shown for shown, _ in split_temp_paths(text))
-
-
-def open_folder(path):
-    """경로가 파일이면 그 폴더를, 아직 없으면 있는 데까지 올라간 폴더를 연다."""
-    folder = Path(path)
-    while not folder.is_dir() and folder.parent != folder:
-        folder = folder.parent
-    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
-
-
-def linked_html(text):
-    """QLabel용 HTML. 임시 폴더 경로만 링크로 바꾸고 나머지는 그대로 이스케이프한다."""
-    out = []
-    for shown, path in split_temp_paths(text):
-        shown = html.escape(shown).replace("\n", "<br>")
-        out.append(f'<a href="{html.escape(path)}" style="color:{TOKENS["blue"]}">{shown}</a>' if path else shown)
-    return "".join(out)
-
-
-def set_linked_text(label, text):
-    """라벨에 글자를 쓴다. 임시 폴더 경로가 있으면 <임시 폴더> 링크로 바꾸고, 누르면 그 폴더를 연다."""
-    if any(path for _, path in split_temp_paths(text)):
-        label.setTextFormat(Qt.RichText)
-        label.setText(linked_html(text))
-    else:
-        label.setTextFormat(Qt.PlainText)
-        label.setText(text)
-
-
-def wrap_label(text, name=""):
-    label = QLabel()
-    label.setWordWrap(True)
-    label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
-    label.linkActivated.connect(open_folder)
-    set_linked_text(label, text)
-    if name:
-        label.setObjectName(name)
-    return label
-
-
-class LogView(QPlainTextEdit):
-    """설치 기록. <임시 폴더> 링크 위에서는 손가락 커서가 되고, 누르면(끌어 고르지 않았을 때) 그 폴더를 연다."""
-
-    def mouseMoveEvent(self, event):
-        super().mouseMoveEvent(event)
-        link = self.anchorAt(event.position().toPoint())
-        self.viewport().setCursor(Qt.PointingHandCursor if link else Qt.IBeamCursor)
-
-    def mouseReleaseEvent(self, event):
-        super().mouseReleaseEvent(event)
-        link = self.anchorAt(event.position().toPoint())
-        if link and event.button() == Qt.LeftButton and not self.textCursor().hasSelection():
-            open_folder(link)
-
-
-def insert_linked(cursor, text, fmt):
-    """기록에 text를 쓴다. 임시 폴더 경로는 <임시 폴더> 링크(파랑 밑줄)로 쓴다."""
-    for shown, path in split_temp_paths(text):
-        if path:
-            link = QTextCharFormat(fmt)
-            link.setAnchor(True)
-            link.setAnchorHref(path)
-            link.setForeground(QColor(TOKENS["blue"]))
-            link.setFontUnderline(True)
-            cursor.insertText(shown, link)
-        else:
-            cursor.insertText(shown, fmt)
-
-
-class HintLabel(QLabel):
-    """버튼 줄의 한 줄 안내. 창 폭을 밀어내지 않고, 좁으면 말줄임하고 전체 문장은 툴팁으로 보인다. 비면 숨긴다."""
-
-    def __init__(self, align=Qt.AlignLeft):
-        super().__init__()
-        self.setObjectName("hint")
-        self.setAlignment(align | Qt.AlignVCenter)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.full = ""
-        self.hide()
-
-    def text(self):
-        return self.full
-
-    def setText(self, text):
-        self.full = text
-        self.setToolTip(text)
-        self.setVisible(bool(text))
-        self._elide()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._elide()
-
-    def _elide(self):
-        self.ensurePolished()
-        super().setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(self.width(), 0)))
-
-
-def make_button(text, kind=""):
-    button = QPushButton(text)
-    if kind:
-        button.setObjectName(kind)
-    button.setCursor(Qt.PointingHandCursor)
-    return button
-
-
-def card(name="card"):
-    frame = QFrame()
-    frame.setObjectName(name)
-    return frame
-
-
-def style_buttons(box, ok_text, ok_kind="primary", cancel_text=None):
-    ok = box.button(QDialogButtonBox.Ok)
-    ok.setText(ok_text)
-    ok.setObjectName(ok_kind)
-    cancel = box.button(QDialogButtonBox.Cancel)
-    if cancel:
-        cancel.setText(cancel_text or t("common.stop"))
-    for b in box.buttons():
-        b.setCursor(Qt.PointingHandCursor)
-        b.setMinimumWidth(104)
-    return ok
-
-
-class Combo(QComboBox):
-    """드롭다운. QSS의 기본 화살표는 어두운 바탕에서 묻혀 chevron을 직접 그린다."""
-
-    def __init__(self):
-        super().__init__()
-        self.setItemDelegate(QStyledItemDelegate(self))  # 펼친 목록에 QSS의 항목 높이·여백이 먹게
-        self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(40)
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        tk = TOKENS
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        active = self.hasFocus() or self.underMouse()
-        color = tk["faint"] if not self.isEnabled() else tk["ink"] if active else tk["muted"]
-        p.setPen(QPen(QColor(color), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        cx, cy = self.width() - 19.0, self.height() / 2.0
-        chevron = QPainterPath(QPointF(cx - 5, cy - 2.5))
-        chevron.lineTo(cx, cy + 2.5)
-        chevron.lineTo(cx + 5, cy - 2.5)
-        p.drawPath(chevron)
-        p.end()
-
-
-def state_label(state):
-    return t(f"main.state_{state}") if state in ("done", "running", "failed", "skipped", "next") else ""
-
-
-class StepDelegate(QStyledItemDelegate):
-    """단계 한 줄: 상태 아이콘, 번호, 제목. 설명은 툴팁으로만 보인다. 고르는 목록이 아니라 선택·호버 표시가 없다.
-    색만으로 상태를 알리지 않도록 아이콘 모양과 제목 굵기를 다르게 하고, 실패·건너뜀은 글자도 쓴다."""
-
-    HEIGHT = 40
-    ICON = 18  # 상태 아이콘 지름
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.level = 1.0  # 진행 중 LED의 밝기(0~1). 창의 타이머가 바꾼다.
-
-    def sizeHint(self, option, index):
-        return QSize(max(option.rect.width(), 160), self.HEIGHT)
-
-    def paint(self, painter, option, index):
-        tk = TOKENS
-        state = index.data(STATE_ROLE) or "pending"
-        current = bool(index.data(CURRENT_ROLE))
-        step = index.data(STEP_ROLE)
-        number = index.data(NUMBER_ROLE) or 0
-
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(option.rect).adjusted(0, 2, 0, -2)
-        icon = QRectF(r.left() + 10, r.center().y() - self.ICON / 2, self.ICON, self.ICON)
-        paint_step_icon(painter, icon, state, self.level if state == "running" else 1.0)
-
-        painter.setFont(ui_font(SIZE_BODY))
-        painter.setPen(QColor(tk["muted"]))
-        num = QRectF(icon.right() + 12, r.top(), 16, r.height())
-        painter.drawText(num, Qt.AlignLeft | Qt.AlignVCenter, str(number))
-
-        # 진행·다음 단계는 굵은 제목과 파란 LED로 알리므로, 상태 글자는 실패와 건너뜀에만 쓴다.
-        right = r.right() - 12
-        word = state_label(state) if state in ("failed", "skipped") else ""
-        if word:
-            painter.setFont(ui_font(SIZE_SMALL))
-            w = painter.fontMetrics().horizontalAdvance(word)
-            painter.drawText(QRectF(right - w, r.top(), w, r.height()), Qt.AlignRight | Qt.AlignVCenter, word)
-            right -= w + 8
-
-        left = num.right() + 4
-        width = max(right - left, 10)
-        painter.setFont(ui_font(SIZE_BODY, QFont.Bold if current else QFont.Normal))
-        painter.setPen(QColor(tk["muted"] if state == "skipped" else tk["ink"]))
-        title = painter.fontMetrics().elidedText(core.step_title(step), Qt.ElideRight, int(width))
-        painter.drawText(QRectF(left, r.top(), width, r.height()), Qt.AlignLeft | Qt.AlignVCenter, title)
-        painter.restore()
-
-
-def paint_step_icon(painter, rect, state, level=1.0):
-    """단계 상태 아이콘(원). 완료 초록 체크, 진행 파란 테두리와 깜빡이는 점, 다음 파란 테두리,
-    실패 빨간 X, 건너뜀 회색 대시, 대기 회색 테두리. 색만이 아니라 모양으로도 상태가 갈린다."""
-    tk = TOKENS
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
-    c = rect.center()
-    radius = rect.width() / 2
-    ring = rect.adjusted(1, 1, -1, -1)
-    mark = QPen(QColor(tk["panel"]), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    if state in ("done", "failed"):
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(tk["green" if state == "done" else "red"]))
-        painter.drawEllipse(rect)
-        painter.setPen(mark)
-        if state == "done":
-            path = QPainterPath(QPointF(c.x() - radius * 0.42, c.y() + radius * 0.02))
-            path.lineTo(QPointF(c.x() - radius * 0.1, c.y() + radius * 0.34))
-            path.lineTo(QPointF(c.x() + radius * 0.45, c.y() - radius * 0.32))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPath(path)
-        else:
-            d = radius * 0.36
-            painter.drawLine(QPointF(c.x() - d, c.y() - d), QPointF(c.x() + d, c.y() + d))
-            painter.drawLine(QPointF(c.x() - d, c.y() + d), QPointF(c.x() + d, c.y() - d))
-    elif state in ("running", "next"):
-        painter.setPen(QPen(QColor(tk["blue"]), 2.0))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(ring)
-        if state == "running":
-            dot = QColor(tk["blue"])
-            dot.setAlphaF(0.35 + 0.65 * level)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(dot)
-            painter.drawEllipse(c, radius * 0.42, radius * 0.42)
-    elif state == "skipped":
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(tk["rule"]))
-        painter.drawEllipse(rect)
-        painter.setPen(QPen(QColor(tk["muted"]), 2.0, Qt.SolidLine, Qt.RoundCap))
-        painter.drawLine(QPointF(c.x() - radius * 0.4, c.y()), QPointF(c.x() + radius * 0.4, c.y()))
-    else:  # 대기
-        painter.setPen(QPen(QColor(tk["edge"]), 1.5))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(ring)
-    painter.restore()
-
-
-class NoticePanel(QFrame):
-    """'지금 할 일' 패널. 연한 앰버 바탕(10px 모서리)에 왼쪽 위 경고 아이콘, 작은 제목, 본문을 둔다.
-    아이콘은 테마가 바뀌어도 맞도록 직접 그리고, 제목 줄의 세로 가운데에 맞춘다."""
-
-    ICON, PAD, GAP = 18, 18, 10
-
-    def __init__(self):
-        super().__init__()
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(self.PAD + self.ICON + self.GAP, 14, 22, 16)
-        lay.setSpacing(4)
-        self.title = QLabel()
-        self.title.setObjectName("noticeTitle")
-        lay.addWidget(self.title)
-        self.text = wrap_label("", "noticeText")
-        self.text.setFont(ui_font(SIZE_LEAD))
-        lay.addWidget(self.text)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        shape = QPainterPath()
-        shape.addRoundedRect(QRectF(self.rect()), 10, 10)
-        p.fillPath(shape, QColor(TOKENS["amber_soft"]))
-        y = self.title.geometry().center().y() - self.ICON / 2
-        p.translate(self.PAD, y)
-        paint_warning(p, self.ICON, "amber")
-        p.end()
-
-
-# ------------------------------------------------------------------ 대화상자
-
-class BaseDialog(QDialog):
-    def __init__(self, parent, title, width):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(width)
-        self.layout_ = QVBoxLayout(self)
-        self.layout_.setContentsMargins(24, 24, 24, 20)
-        self.layout_.setSpacing(12)
-
-    def add_buttons(self, box):
-        """아래 버튼 줄. 내용과 8px 더 띄우고 오른쪽에 모은다."""
-        self.layout_.addSpacing(8)
-        self.layout_.addWidget(box)
-
-
-class MessageDialog(BaseDialog):
-    """알림과 예/아니요 질문. 제목 줄(아이콘 + 제목), 본문, 버튼 줄. kind는 info, question, warning, danger.
-    buttons는 [(이름, 문구)]이고, 누른 버튼의 이름이 choice에 남는다(Esc나 닫기는 escape 이름, 없으면 None).
-    danger는 본문이 빨강이고 기본이 아닌 '예'를 빨간 외곽선으로 둔다. 기본 버튼은 초록(primary)이다."""
-
-    ICON = 28
-
-    def __init__(self, parent, kind, title, text, buttons, default=None, escape=None, width=480):
-        super().__init__(parent, title, width)
-        self.kind, self.choice, self.escape = kind, None, escape
-        head = QHBoxLayout()
-        head.setSpacing(12)
-        self.icon = QLabel()
-        ratio = parent.devicePixelRatioF() if parent is not None else 1.0
-        self.icon.setPixmap(message_pixmap(self.ICON, kind, ratio or 1.0))
-        self.icon.setFixedSize(self.ICON, self.ICON)
-        head.addWidget(self.icon, 0, Qt.AlignVCenter)
-        self.title = wrap_label(title, "question")
-        head.addWidget(self.title, 1, Qt.AlignVCenter)
-        self.layout_.addLayout(head)
-        self.text = wrap_label(text, "messageDanger" if kind == "danger" else "message")
-        self.text.setContentsMargins(self.ICON + 12, 0, 0, 0)  # 본문은 제목 글자와 줄을 맞춘다
-        self.text.setVisible(bool(text))
-        self.layout_.addWidget(self.text)
-        self.setAccessibleName(title)
-        self.setAccessibleDescription(shorten_temp_paths(text))
-
-        box = QDialogButtonBox()
-        roles = {"yes": QDialogButtonBox.YesRole, "no": QDialogButtonBox.NoRole}
-        self.buttons = {}
-        for name, label in buttons:
-            button = box.addButton(label, roles.get(name, QDialogButtonBox.AcceptRole))
-            button.setCursor(Qt.PointingHandCursor)
-            button.setMinimumWidth(104)
-            button.clicked.connect(lambda _=False, n=name: self._pick(n))
-            self.buttons[name] = button
-        default = default or buttons[0][0]
-        for name, button in self.buttons.items():
-            button.setAutoDefault(False)
-            if name == default:
-                button.setObjectName("primary")
-            elif kind == "danger" and name == "yes":
-                button.setObjectName("danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
-        self.buttons[default].setDefault(True)
-        self.buttons[default].setFocus()
-        self.add_buttons(box)
-        # 폭을 고정하고 줄바꿈 라벨의 높이를 그 폭으로 미리 잰다. 재지 않으면 Qt가 좁은 폭으로 재서 위아래가 뜬다.
-        self.setFixedWidth(width)
-        inner = width - self.layout_.contentsMargins().left() - self.layout_.contentsMargins().right()
-        for label, room in ((self.title, inner - self.ICON - head.spacing()), (self.text, inner)):
-            label.ensurePolished()
-            label.setFixedHeight(label.heightForWidth(room))
-
-    def default_button(self):
-        return next(b for b in self.buttons.values() if b.isDefault())
-
-    def _pick(self, name):
-        self.choice = name
-        self.accept()
-
-    def reject(self):
-        """Esc와 닫기 단추. escape로 정한 버튼을 누른 것으로 본다."""
-        self.choice = self.escape
-        super().reject()
-
-
-class ChoiceRow(QFrame):
-    """줄바꿈되는 선택지 한 줄. 줄 어디를 눌러도 라디오가 눌린다. 라디오가 키보드 포커스를 받는다."""
-
-    def __init__(self, text):
-        super().__init__()
-        self.setObjectName("choice")
-        self.setCursor(Qt.PointingHandCursor)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(12, 10, 12, 10)
-        row.setSpacing(10)
-        self.radio = QRadioButton()
-        self.radio.setAccessibleName(text)
-        self.label = QLabel(text)
-        self.label.setWordWrap(True)
-        row.addWidget(self.radio, 0, Qt.AlignTop)
-        row.addWidget(self.label, 1)
-        self.radio.toggled.connect(lambda on: self._mark("checked", on))
-        self.radio.installEventFilter(self)
-
-    def _mark(self, name, on):
-        self.setProperty(name, "true" if on else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
-
-    def eventFilter(self, obj, event):
-        if event.type() in (QEvent.FocusIn, QEvent.FocusOut):
-            self._mark("focused", event.type() == QEvent.FocusIn)
-        return False
-
-    def mousePressEvent(self, event):
-        self.radio.click()
-        self.radio.setFocus()
-
-
-class ChooseDialog(BaseDialog):
-    def __init__(self, parent, question, options, default):
-        super().__init__(parent, t("dialog.choose_title"), 560)
-        layout = self.layout_
-        layout.addWidget(wrap_label(question, "question"))
-        self.group = QButtonGroup(self)
-        for i, option in enumerate(options):
-            row = ChoiceRow(option)
-            self.group.addButton(row.radio, i)
-            layout.addWidget(row)
-            if default == i:
-                row.radio.setChecked(True)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.ok = style_buttons(buttons, t("common.ok"))
-        self.ok.setEnabled(default is not None)
-        self.group.idClicked.connect(lambda _: self.ok.setEnabled(True))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
-
-
-class CheckDelegate(QStyledItemDelegate):
-    """체크 목록 한 줄. Fusion의 체크 상자는 다크 테마에서 테두리가 묻혀 직접 그린다.
-    줄 어디를 눌러도, 스페이스를 눌러도 체크가 바뀐다."""
-
-    def paint(self, painter, option, index):
-        tk = TOKENS
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(option.rect).adjusted(1, 1, -1, -1)
-        selected = bool(option.state & QStyle.State_Selected)
-        hovered = bool(option.state & QStyle.State_MouseOver)
-        if selected or hovered:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(tk["blue_soft"] if selected else tk["hover"]))
-            painter.drawRoundedRect(r, 4, 4)
-        checked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
-        box = QRectF(r.left() + 8, r.center().y() - 9, 18, 18)
-        if checked:
-            painter.setPen(QPen(QColor(tk["blue"]), 1.5))
-            painter.setBrush(QColor(tk["blue"]))
-            painter.drawRoundedRect(box, 3, 3)
-            painter.setPen(QPen(QColor(tk["panel"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            path = QPainterPath(QPointF(box.left() + 4.5, box.top() + 9.5))
-            path.lineTo(box.left() + 7.8, box.top() + 12.8)
-            path.lineTo(box.left() + 13.5, box.top() + 5.8)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPath(path)
-        else:
-            painter.setPen(QPen(QColor(tk["edge"]), 1.5))
-            painter.setBrush(QColor(tk["panel"]))
-            painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
-        if option.state & QStyle.State_HasFocus and option.widget is not None and option.widget.hasFocus():
-            painter.setPen(QPen(QColor(tk["blue"]), 1.5))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(r, 4, 4)
-        painter.setPen(QColor(tk["ink"]))
-        painter.setFont(option.font)
-        text = QRectF(box.right() + 10, r.top(), r.right() - box.right() - 14, r.height())
-        painter.drawText(text, Qt.AlignVCenter | Qt.AlignLeft,
-                         painter.fontMetrics().elidedText(index.data(Qt.DisplayRole) or "", Qt.ElideRight,
-                                                          int(text.width())))
-        painter.restore()
-
-    def editorEvent(self, event, model, option, index):
-        toggle = (event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
-                  and option.rect.contains(event.position().toPoint())) or \
-            (event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Space, Qt.Key_Select))
-        if toggle:
-            checked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
-            model.setData(index, Qt.Unchecked if checked else Qt.Checked, Qt.CheckStateRole)
-            return True
-        return event.type() == QEvent.MouseButtonPress  # 누를 때 기본 체크 처리가 한 번 더 뒤집지 않게
-
-
-class MultiSelect(QWidget):
-    """여러 개 고르기: 검색 칸, 체크 목록, 고른 개수. 하나 이상 골라야 한다. 값은 choices 순서로 돌려준다."""
-
-    changed = Signal()
-    ROW = 32
-
-    def __init__(self, choices, default, label="", summary=True):
-        super().__init__()
-        self.values = [v for v, _ in choices]
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 8, 0, 0)
-        lay.setSpacing(8)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText(t("dialog.multi_search"))
-        self.search.setClearButtonEnabled(True)
-        self.search.setAccessibleName(f"{label} {t('dialog.multi_search')}".strip())
-        lay.addWidget(self.search)
-        self.list = QListWidget()
-        self.list.setObjectName("multi")
-        self.list.setItemDelegate(CheckDelegate(self.list))
-        self.list.setMouseTracking(True)
-        self.list.setCursor(Qt.PointingHandCursor)
-        self.list.setAccessibleName(label)
-        self.list.setUniformItemSizes(True)
-        # 줄이 잘려 보이지 않게 6줄(32px) + 안쪽 여백 4px·테두리 1px 높이로 둔다.
-        self.list.setFixedHeight(self.ROW * 6 + 10)
-        for value, text in choices:
-            item = QListWidgetItem(text)
-            item.setData(Qt.UserRole, value)
-            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
-            item.setCheckState(Qt.Checked if value in default else Qt.Unchecked)
-            item.setSizeHint(QSize(0, self.ROW))
-            self.list.addItem(item)
-        lay.addWidget(self.list)
-        self.count = QLabel()
-        self.count.setObjectName("help")
-        self.count.setVisible(summary)
-        lay.addWidget(self.count)
-        self.search.textChanged.connect(self._filter)
-        self.list.itemChanged.connect(lambda _: self._update())
-        self.list.itemActivated.connect(self._toggle)
-        self._update()
-
-    def _toggle(self, item):
-        item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
-
-    def _filter(self, text):
-        needle = text.strip().casefold()
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            hay = f"{item.text()} {item.data(Qt.UserRole)}".casefold()
-            item.setHidden(bool(needle) and needle not in hay)
-
-    def selected(self):
-        return [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
-                if self.list.item(i).checkState() == Qt.Checked]
-
-    def set_selected(self, values):
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            item.setCheckState(Qt.Checked if item.data(Qt.UserRole) in values else Qt.Unchecked)
-
-    def _update(self):
-        chosen = self.selected()
-        if chosen:
-            first = next(self.list.item(i).text() for i in range(self.list.count())
-                         if self.list.item(i).data(Qt.UserRole) == chosen[0])
-            self.count.setText(t("dialog.multi_count", count=len(chosen)) + ", " + t("dialog.multi_first", name=first))
-        else:
-            self.count.setText(t("dialog.multi_count.none"))
-        self.changed.emit()
-
-
-class ChooseManyDialog(BaseDialog):
-    def __init__(self, parent, question, choices, default):
-        super().__init__(parent, t("dialog.choose_many_title"), 560)
-        self.layout_.addWidget(wrap_label(question, "question"))
-        self.multi = MultiSelect(choices, default, question)
-        self.layout_.addWidget(self.multi)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        ok = style_buttons(buttons, t("common.ok"))
-        self.multi.changed.connect(lambda: ok.setEnabled(bool(self.multi.selected())))
-        ok.setEnabled(bool(self.multi.selected()))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
-
-
-class OptionsDialog(BaseDialog):
-    """여러 선택(UI.options)을 한 화면에서 묻는다. 하나 고르기는 드롭다운, 여러 개 고르기(multi)는 체크 목록."""
-
-    def __init__(self, parent, title, fields):
-        super().__init__(parent, title, 560)
-        layout = self.layout_
-        layout.setSpacing(0)
-        layout.addWidget(wrap_label(title, "question"))
-        layout.addSpacing(16)
-        self.combos = {}
-        self.multis = {}
-        # 라벨과 드롭다운을 한 표에 두어 라벨 폭을 맞추고, 라벨을 드롭다운 가운데 높이에 둔다.
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(8)
-        grid.setColumnStretch(1, 1)
-        multi_fields = []
-        for f in fields:
-            if getattr(f, "multi", False):
-                multi_fields.append(f)
-                continue
-            combo = Combo()
-            combo.setAccessibleName(f.label)
-            for value, text in f.choices:
-                combo.addItem(text, value)
-            combo.setCurrentIndex(max(0, [v for v, _ in f.choices].index(f.default)))
-            label = QLabel(f.label)
-            label.setObjectName("field")
-            label.setBuddy(combo)
-            row = grid.rowCount()
-            grid.addWidget(label, row, 0, Qt.AlignLeft | Qt.AlignVCenter)
-            grid.addWidget(combo, row, 1)
-            self.combos[f.key] = combo
-        layout.addLayout(grid)
-        for f in multi_fields:
-            layout.addSpacing(20)
-            label = QLabel(f.label)
-            label.setObjectName("field")
-            layout.addWidget(label)
-            multi = MultiSelect(f.choices, f.default, f.label, summary=False)
-            multi.changed.connect(self._validate)
-            layout.addWidget(multi)
-            self.multis[f.key] = multi
-        layout.addSpacing(12)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.ok = style_buttons(buttons, t("common.ok"))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
-        self._validate()
-
-    def _validate(self):
-        if hasattr(self, "ok"):
-            self.ok.setEnabled(all(m.selected() for m in self.multis.values()))
-
-    def result_values(self):
-        result = {key: combo.currentData() for key, combo in self.combos.items()}
-        result.update({key: multi.selected() for key, multi in self.multis.items()})
-        return result
-
-
-class PathDialog(BaseDialog):
-    def __init__(self, parent, question, default, kind):
-        super().__init__(parent, t("dialog.path_title"), 680)
-        layout = self.layout_
-        layout.addWidget(wrap_label(question, "question"))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.edit = QLineEdit(default)
-        row.addWidget(self.edit, 1)
-        if kind in ("dir", "dir_or_zip"):
-            row.addWidget(self._button(t("dialog.path_folder"),
-                                       lambda: QFileDialog.getExistingDirectory(self, question, self.edit.text())))
-        if kind == "dir_or_zip":
-            row.addWidget(self._button(t("dialog.path_zip"), lambda: QFileDialog.getOpenFileName(
-                self, question, self.edit.text(), t("dialog.path_zip_filter"))[0]))
-        if kind == "file":
-            row.addWidget(self._button(t("dialog.path_file"),
-                                       lambda: QFileDialog.getOpenFileName(self, question, self.edit.text())[0]))
-        layout.addLayout(row)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_buttons(buttons, t("common.ok"))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
-
-    def _button(self, text, pick):
-        button = make_button(text)
-
-        def clicked():
-            chosen = pick()
-            if chosen:
-                self.edit.setText(chosen)
-        button.clicked.connect(clicked)
-        return button
-
-
-class TextDialog(BaseDialog):
-    """한 줄 입력(값, 관리자 암호). QInputDialog 대신 써서 터미널에서 답하면 닫을 수 있게 한다."""
-
-    def __init__(self, parent, title, question, default="", password=False):
-        super().__init__(parent, title, 520)
-        self.layout_.addWidget(wrap_label(question, "question"))
-        self.edit = QLineEdit(default)
-        if password:
-            self.edit.setEchoMode(QLineEdit.Password)
-        self.layout_.addWidget(self.edit)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_buttons(buttons, t("common.ok"), cancel_text=t("common.cancel") if password else None)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
-
-
-def describe_question(qid, req):
-    """세션 status에 실을 질문. 대화상자에 보이는 정보를 JSON으로 옮길 수 있게 바꾼다."""
-    kind = req["kind"]
-    q = {"id": qid, "kind": kind, "text": req.get("question") or req.get("title") or req.get("detail") or "",
-         "default": None, "options": None, "fields": None, "expected": None, "path_kind": None}
-    if kind == "ask":
-        q["default"] = bool(req["default"])
-        q["danger"] = bool(req.get("danger"))
-    elif kind == "choose":
-        q["options"], q["default"] = list(req["options"]), req["default"]
-    elif kind == "choose_many":
-        q["fields"] = [{"key": "value", "label": req["question"], "choices": [list(c) for c in req["choices"]],
-                        "default": list(req["default"]), "help": "", "multi": True}]
-        q["default"] = list(req["default"])
-    elif kind == "options":
-        q["fields"] = [{"key": f.key, "label": f.label, "choices": [list(c) for c in f.choices],
-                        "default": list(f.default) if getattr(f, "multi", False) else f.default, "help": f.help,
-                        "multi": bool(getattr(f, "multi", False))} for f in req["fields"]]
-    elif kind in ("value", "path"):
-        q["default"] = req.get("default", "")
-        q["path_kind"] = req.get("path_kind")
-    return q
-
-
-def check_answer(req, value):
-    """터미널의 답을 질문 종류에 맞게 확인해 흐름에 넘길 값으로 바꾼다. 맞지 않으면 ValueError."""
-    kind = req["kind"]
-    if kind == "ask":
-        if not isinstance(value, bool):
-            raise ValueError("ask: true 또는 false")
-        return value
-    if kind == "choose":
-        if not isinstance(value, int) or not 0 <= value < len(req["options"]):
-            raise ValueError(f"choose: 0~{len(req['options']) - 1}")
-        return value
-    if kind == "choose_many":
-        allowed = [v for v, _ in req["choices"]]
-        if not isinstance(value, list) or not value or any(v not in allowed for v in value):
-            raise ValueError("choose_many: 하나 이상의 value 목록")
-        return [v for v in allowed if v in value]
-    if kind == "options":
-        if not isinstance(value, dict):
-            raise ValueError("options: {key: value}")
-        result = {}
-        for f in req["fields"]:
-            allowed = [v for v, _ in f.choices]
-            got = value.get(f.key, f.default)
-            if getattr(f, "multi", False):
-                if not isinstance(got, list) or not got or any(v not in allowed for v in got):
-                    raise ValueError(f"{f.key}: 하나 이상의 value 목록")
-                result[f.key] = [v for v in allowed if v in got]
-            else:
-                if got not in allowed:
-                    raise ValueError(f"{f.key}: {allowed}")
-                result[f.key] = got
-        return result
-    if not isinstance(value, str):
-        raise ValueError(f"{kind}: 문자열")
-    return value.strip() if kind == "path" else value
 
 
 # ------------------------------------------------------------------ 창
@@ -1260,58 +175,19 @@ class StartPage(QWidget):
         mark.setFixedSize(56, 56)
         lay.addWidget(mark)
         lay.addSpacing(6)
-        self.title = QLabel()
-        self.title.setObjectName("startTitle")
+        self.title = named_label("startTitle")
         lay.addWidget(self.title)
         lay.addSpacing(18)
-        self.language_label = QLabel()
-        self.language_label.setObjectName("fieldLabel")
-        lay.addWidget(self.language_label)
-        self.language_switch = card("segmented")
-        seg = QHBoxLayout(self.language_switch)
-        seg.setContentsMargins(2, 2, 2, 2)
-        seg.setSpacing(2)
-        self.language_group = QButtonGroup(self)
-        self.language_buttons = {}
-        for code in LANGUAGES:
-            button = make_button(t(f"common.language.{code}"), "segment")
-            button.setCheckable(True)
-            button.setMinimumHeight(40)
-            self.language_group.addButton(button)
-            self.language_buttons[code] = button
-            button.clicked.connect(lambda _=False, c=code: self.window.set_language(c))
-            seg.addWidget(button, 1)
-        lay.addWidget(self.language_switch)
+        self._add_language_switch(lay)
         lay.addSpacing(14)
-        self.folder_label = QLabel()
-        self.folder_label.setObjectName("fieldLabel")
-        lay.addWidget(self.folder_label)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.folder = QLineEdit(core.State(core.STATE_PATH).get("output_dir") or core.default_output_dir())
-        self.folder.setMinimumHeight(40)
-        row.addWidget(self.folder, 1)
-        self.browse = make_button("")
-        self.browse.clicked.connect(self._browse)
-        row.addWidget(self.browse)
-        lay.addLayout(row)
+        self.folder_label, self.folder, self.browse = self._add_folder_field(
+            lay, core.State(core.STATE_PATH).get("output_dir") or folders.default_output_dir(), "start.folder")
         # 도구(JDK, Android SDK 등 약 3.4GB)와 받은 큰 파일(GSI 등)을 둘 폴더. 기본은 OS 임시 폴더다.
         # NPAY_TEMP로 정했으면 그 값을 보여 주기만 한다.
         lay.addSpacing(10)
-        self.tools_label = QLabel()
-        self.tools_label.setObjectName("fieldLabel")
-        lay.addWidget(self.tools_label)
-        tools_row = QHBoxLayout()
-        tools_row.setSpacing(8)
-        self.tools = QLineEdit(str(core._toolchain().TEMP))
-        self.tools.setMinimumHeight(40)
+        self.tools_label, self.tools, self.tools_browse = self._add_folder_field(lay, str(toolchain.TEMP), "start.tools")
         self.tools.setEnabled(not os.environ.get("NPAY_TEMP"))
-        tools_row.addWidget(self.tools, 1)
-        self.tools_browse = make_button("")
         self.tools_browse.setEnabled(self.tools.isEnabled())
-        self.tools_browse.clicked.connect(self._browse_tools)
-        tools_row.addWidget(self.tools_browse)
-        lay.addLayout(tools_row)
         self.tools_help = wrap_label("", "help")
         lay.addWidget(self.tools_help)
         self.error = wrap_label("", "danger")
@@ -1331,6 +207,41 @@ class StartPage(QWidget):
         outer.addLayout(holder)
         outer.addStretch(3)
         self.retranslate()
+
+    def _add_language_switch(self, lay):
+        """언어 고르기: 라벨과 세그먼트 버튼. 누르면 바로 그 언어로 바꾼다."""
+        self.language_label = named_label("fieldLabel")
+        lay.addWidget(self.language_label)
+        self.language_switch = card("segmented")
+        seg = QHBoxLayout(self.language_switch)
+        seg.setContentsMargins(2, 2, 2, 2)
+        seg.setSpacing(2)
+        self.language_group = QButtonGroup(self)
+        self.language_buttons = {}
+        for code in LANGUAGES:
+            button = make_button(t(f"common.language.{code}"), "segment")
+            button.setCheckable(True)
+            button.setMinimumHeight(40)
+            self.language_group.addButton(button)
+            self.language_buttons[code] = button
+            button.clicked.connect(lambda _=False, c=code: self.window.set_language(c))
+            seg.addWidget(button, 1)
+        lay.addWidget(self.language_switch)
+
+    def _add_folder_field(self, lay, text, title_key):
+        """라벨, 폴더 칸, '폴더 고르기' 버튼. 버튼으로 고른 폴더를 칸에 쓴다. (라벨, 칸, 버튼)을 돌려준다."""
+        label = named_label("fieldLabel")
+        lay.addWidget(label)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        edit = QLineEdit(text)
+        edit.setMinimumHeight(40)
+        row.addWidget(edit, 1)
+        browse = make_button("")
+        browse.clicked.connect(lambda _=False: self._pick_folder(edit, title_key))
+        row.addWidget(browse)
+        lay.addLayout(row)
+        return label, edit, browse
 
     def showEvent(self, event):
         # 첫 포커스를 '시작'에 둔다. 언어 칸에 두면 포커스 테두리 때문에 고른 언어가 헷갈린다.
@@ -1352,31 +263,26 @@ class StartPage(QWidget):
         self.tools_help.setText(t("start.tools_env") if os.environ.get("NPAY_TEMP") else t("start.tools_help"))
         self.start_button.setText(t("start.start_button"))
 
-    def _browse(self):
-        chosen = QFileDialog.getExistingDirectory(self, t("start.folder"), self.folder.text())
+    def _pick_folder(self, edit, title_key):
+        chosen = QFileDialog.getExistingDirectory(self, t(title_key), edit.text())
         if chosen:
-            self.folder.setText(chosen)
-
-    def _browse_tools(self):
-        chosen = QFileDialog.getExistingDirectory(self, t("start.tools"), self.tools.text())
-        if chosen:
-            self.tools.setText(chosen)
+            edit.setText(chosen)
 
     def accept(self):
         try:
-            picked = core.check_output_dir(self.folder.text())
-            tools = None if os.environ.get("NPAY_TEMP") else core.check_tools_dir(self.tools.text())
+            picked = folders.check_output_dir(self.folder.text())
+            tools = None if os.environ.get("NPAY_TEMP") else folders.check_tools_dir(self.tools.text())
         except core.Abort as exc:
             self.error.setText(str(exc))
             self.error.show()
             return
         self.error.hide()
         # 지금 쓰는 폴더 그대로면 건드리지 않는다(기억만 해 둔 위치를 '고른 폴더'로 바꾸지 않게).
-        current = core._toolchain()
+        current = toolchain
         if not os.environ.get("NPAY_TEMP"):
             target = (tools or current.default_temp_root()).resolve()
             if target != current.TEMP.resolve() or (tools is None and current.CHOSEN):
-                core.set_tools_dir(tools)
+                folders.set_tools_dir(tools)
         set_language(language(), persist=True)
         core.State(core.STATE_PATH).set("output_dir", str(picked))  # 체크포인트 파일이 생겨 다음부터는 바로 본 화면이다
         self.window.show_main()
@@ -1399,6 +305,7 @@ class MainWindow(QMainWindow):
         self.uninstall_on_exit = False
         self.cancellable = True
         self.current_task = None
+        self.current_kind = ""
         self.events = session.EventLog()
         self.window_log = WindowLog()
         self.pending = None  # 열려 있는 질문 {id, req, dialog, remote}
@@ -1406,7 +313,6 @@ class MainWindow(QMainWindow):
         self.server = None
         self._snapshot_lock = threading.Lock()
         self.snapshot = {"steps": {}, "current": None, "overall": None, "task": None, "notice": ""}
-        self.last_idle = None
         self.guide_shown = False
         self.flow_finished = False
         self.progress_value = 0.0  # 막대 값(0~1). 한 단계 안에서는 줄어들지 않는다.
@@ -1516,16 +422,40 @@ class MainWindow(QMainWindow):
         # 머리: 제목 (언어는 시작 화면에서 고른다)
         top = QHBoxLayout()
         top.setSpacing(10)
-        self.title_label = QLabel()
-        self.title_label.setObjectName("title")
+        self.title_label = named_label("title")
         top.addWidget(self.title_label)
         top.addStretch(1)
         root.addLayout(top)
 
         body = QHBoxLayout()
         body.setSpacing(16)
+        body.addLayout(self._build_rail())
+        body.addWidget(self._build_work_panel(), 1)
+        root.addLayout(body, 1)
+        root.addLayout(self._build_buttons())
 
-        # 왼쪽 레일: 단계 목록. 고르는 목록이 아니라 상태와 툴팁(설명)만 보여 준다.
+        # 체크포인트가 없으면 시작 화면(언어, 산출물 폴더)을 먼저 보여 준다.
+        self.start_page = StartPage(self)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.start_page)
+        self.stack.addWidget(central)
+        self.stack.setCurrentWidget(central if core.STATE_PATH.exists() else self.start_page)
+        self.main_page = central
+        self.setCentralWidget(self.stack)
+
+        # 움직임은 진행 중 LED의 은은한 깜빡임 하나뿐이다.
+        self.pulse_timer = QTimer(self)
+        self.pulse_timer.setInterval(50)
+        self.pulse_timer.timeout.connect(self._pulse)
+        # 실행 중에는 1초마다 이 단계의 남은 시간과 막대를 다시 계산한다.
+        self.tick_timer = QTimer(self)
+        self.tick_timer.setInterval(1000)
+        self.tick_timer.timeout.connect(self._tick)
+        self.step_clock = None  # (이 단계를 시작한 시각, 이 단계 예상 초)
+        self.last_step = None
+
+    def _build_rail(self):
+        """왼쪽 레일: 단계 목록. 고르는 목록이 아니라 상태와 툴팁(설명)만 보여 준다."""
         rail = QVBoxLayout()
         rail.setContentsMargins(0, 0, 0, 0)
         rail.setSpacing(12)
@@ -1547,25 +477,23 @@ class MainWindow(QMainWindow):
             self.step_list.addItem(item)
         rail.addWidget(self.step_list)
         rail.addStretch(1)
-        body.addLayout(rail)
+        return rail
 
-        # 오른쪽 작업 패널: 현재 단계와 이 단계의 남은 시간, 지금 할 일, 전체 진행 막대, 기록
+    def _build_work_panel(self):
+        """오른쪽 작업 패널: 현재 단계와 이 단계의 남은 시간, 지금 할 일, 전체 진행 막대, 기록."""
         work = card("panel")
         wlay = QVBoxLayout(work)
         wlay.setContentsMargins(24, 20, 24, 24)
         wlay.setSpacing(16)
         head = QHBoxLayout()
         head.setSpacing(10)
-        self.step_index = QLabel()
-        self.step_index.setObjectName("stepIndex")
+        self.step_index = named_label("stepIndex")
         head.addWidget(self.step_index, 0, Qt.AlignTop)
-        self.step_title = QLabel()
-        self.step_title.setObjectName("stepTitle")
+        self.step_title = named_label("stepTitle")
         head.addWidget(self.step_title, 1, Qt.AlignTop)
         eta = QVBoxLayout()
         eta.setSpacing(2)
-        self.eta_label = QLabel()
-        self.eta_label.setObjectName("eta")
+        self.eta_label = named_label("eta")
         self.eta_label.setAlignment(Qt.AlignRight)
         eta.addWidget(self.eta_label)
         head.addLayout(eta)
@@ -1575,39 +503,7 @@ class MainWindow(QMainWindow):
         self.notice_text = self.notice.text
         self.notice.hide()
         wlay.addWidget(self.notice)
-
-        # 전체 진행 막대 하나. 왼쪽은 지금 작업(없으면 단계) 이름, 오른쪽은 다운로드면 속도·남은 시간, 아니면 퍼센트.
-        # 윗줄은 전체 진행 막대, 아랫줄은 진행률을 아는 작업(해시, zip, 풀기, USER 읽기 등) 동안만 보이는 작업 막대다.
-        self.task_row = QWidget()
-        task = QGridLayout(self.task_row)
-        task.setContentsMargins(0, 0, 0, 0)
-        task.setHorizontalSpacing(16)
-        task.setVerticalSpacing(6)
-        task.setColumnStretch(1, 1)
-        self.task_label = QLabel()
-        self.task_label.setObjectName("taskLabel")
-        task.addWidget(self.task_label, 0, 0)
-        self.task_bar = QProgressBar()
-        self.task_bar.setRange(0, 1000)
-        self.task_bar.setTextVisible(False)
-        self.task_bar.setFixedHeight(6)
-        task.addWidget(self.task_bar, 0, 1, Qt.AlignVCenter)
-        self.task_info = QLabel("")
-        self.task_info.setObjectName("taskInfo")
-        self.task_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        task.addWidget(self.task_info, 0, 2)
-        self.work_bar = QProgressBar()
-        self.work_bar.setObjectName("workBar")
-        self.work_bar.setRange(0, 1000)
-        self.work_bar.setTextVisible(False)
-        self.work_bar.setFixedHeight(4)
-        task.addWidget(self.work_bar, 1, 1, 1, 2, Qt.AlignVCenter)  # 퍼센트 칸까지 걸쳐 윗줄 막대 폭을 줄이지 않는다
-        self.work_info = QLabel("")
-        self.work_info.setObjectName("workInfo")
-        self.work_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        task.addWidget(self.work_info, 2, 1, 1, 2)
-        self.hide_work()
-        wlay.addWidget(self.task_row)
+        wlay.addWidget(self._build_task_row())
 
         self.log = LogView()
         self.log.setObjectName("log")
@@ -1615,12 +511,36 @@ class MainWindow(QMainWindow):
         self.log.setMaximumBlockCount(20000)
         self.log.setFont(mono_font(13))
         wlay.addWidget(self.log, 1)
-        body.addWidget(work, 1)
-        root.addLayout(body, 1)
+        return work
 
-        # 아래: 왼쪽에 '이전', 오른쪽에 '다음'. '다음'(초록)은 쉬는 중에 체크포인트의 다음 단계 하나를 하고 멈춘다.
-        # 진행 중에는 같은 버튼이 '멈춤'(빨간 외곽선)이 된다. 기기에 쓰는 중이라 못 누르면 왼쪽에 이유를 적는다.
-        # '이전'은 쉬는 중에만 눌리고, 체크포인트의 다음 단계를 하나 앞으로 옮긴다(기기에는 쓰지 않는다).
+    def _build_task_row(self):
+        """전체 진행 막대 하나. 왼쪽은 지금 작업(없으면 단계) 이름, 오른쪽은 다운로드면 속도·남은 시간, 아니면 퍼센트.
+        윗줄은 전체 진행 막대, 아랫줄은 진행률을 아는 작업(해시, zip, 풀기, USER 읽기 등) 동안만 보이는 작업 막대다."""
+        self.task_row = QWidget()
+        task = QGridLayout(self.task_row)
+        task.setContentsMargins(0, 0, 0, 0)
+        task.setHorizontalSpacing(16)
+        task.setVerticalSpacing(6)
+        task.setColumnStretch(1, 1)
+        self.task_label = named_label("taskLabel")
+        task.addWidget(self.task_label, 0, 0)
+        self.task_bar = progress_bar("", 6)
+        task.addWidget(self.task_bar, 0, 1, Qt.AlignVCenter)
+        self.task_info = named_label("taskInfo")
+        self.task_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        task.addWidget(self.task_info, 0, 2)
+        self.work_bar = progress_bar("workBar", 4)
+        task.addWidget(self.work_bar, 1, 1, 1, 2, Qt.AlignVCenter)  # 퍼센트 칸까지 걸쳐 윗줄 막대 폭을 줄이지 않는다
+        self.work_info = named_label("workInfo")
+        self.work_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        task.addWidget(self.work_info, 2, 1, 1, 2)
+        self.hide_work()
+        return self.task_row
+
+    def _build_buttons(self):
+        """아래: 왼쪽에 '이전', 오른쪽에 '다음'. '다음'(초록)은 쉬는 중에 체크포인트의 다음 단계 하나를 하고 멈춘다.
+        진행 중에는 같은 버튼이 '멈춤'(빨간 외곽선)이 된다. 기기에 쓰는 중이라 못 누르면 왼쪽에 이유를 적는다.
+        '이전'은 쉬는 중에만 눌리고, 체크포인트의 다음 단계를 하나 앞으로 옮긴다(기기에는 쓰지 않는다)."""
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
         self.back_button = make_button("")
@@ -1631,26 +551,7 @@ class MainWindow(QMainWindow):
         self.action_button = make_button("", "primary")
         self.next_text = ""  # 쉬는 중에 버튼에 쓸 '다음: N. 제목'
         buttons.addWidget(self.action_button)
-        root.addLayout(buttons)
-        # 체크포인트가 없으면 시작 화면(언어, 산출물 폴더)을 먼저 보여 준다.
-        self.start_page = StartPage(self)
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.start_page)
-        self.stack.addWidget(central)
-        self.stack.setCurrentWidget(central if core.STATE_PATH.exists() else self.start_page)
-        self.main_page = central
-        self.setCentralWidget(self.stack)
-
-        # 움직임은 진행 중 LED의 은은한 깜빡임 하나뿐이다.
-        self.pulse_timer = QTimer(self)
-        self.pulse_timer.setInterval(50)
-        self.pulse_timer.timeout.connect(self._pulse)
-        # 실행 중에는 1초마다 이 단계의 남은 시간과 막대를 다시 계산한다.
-        self.tick_timer = QTimer(self)
-        self.tick_timer.setInterval(1000)
-        self.tick_timer.timeout.connect(self._tick)
-        self.step_clock = None  # (이 단계를 시작한 시각, 이 단계 예상 초)
-        self.last_step = None
+        return buttons
 
     def retranslate(self):
         """지금 언어로 고정 문구를 다시 쓴다. 기록에 이미 쓴 줄은 그대로 둔다."""
@@ -1704,8 +605,12 @@ class MainWindow(QMainWindow):
     # 대기 화면
     last_overall = None
 
+    def _idle_flow(self):
+        """쉬는 중에 체크포인트를 읽는 흐름. 단계를 실행하지 않는다."""
+        return core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH)
+
     def refresh_idle(self):
-        flow = core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH)
+        flow = self._idle_flow()
         target = flow.plan_start("next")  # '다음'이 할 단계. 체크포인트가 없으면 1단계, 다 끝났으면 None
         self.flow_finished = target is None
         states = {s: {"done": "done", "skipped": "skipped"}.get(flow.step_status(s), "pending") for s in core.STEP_NAMES}
@@ -1722,8 +627,7 @@ class MainWindow(QMainWindow):
         else:
             self.eta_label.setText("")  # '이전'으로 다 끝난 흐름에서 돌아오면 마친 시각을 지운다
             flow.report_overall(target)
-            self.next_text = t("main.next_button", number=core.STEP_NAMES.index(target) + 1,
-                               title=core.step_title(target))
+            self.next_text = t("main.next_button", **step_words(target))
         if not self.log.toPlainText().strip():
             self.on_log(t("guide.usage"), "say")
             self.guide_shown = True
@@ -1769,7 +673,7 @@ class MainWindow(QMainWindow):
             return core.STEP_NAMES[-1]
         if nxt not in core.STEP_NAMES:
             return None
-        current = core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH).plan_start("next")
+        current = self._idle_flow().plan_start("next")
         index = core.STEP_NAMES.index(current)
         return core.STEP_NAMES[index - 1] if index > 0 else None
 
@@ -1779,17 +683,17 @@ class MainWindow(QMainWindow):
         target = self.back_target()
         if self.worker or target is None:
             return
-        number, title = core.STEP_NAMES.index(target) + 1, core.step_title(target)
+        words = step_words(target)
         if target in core.WRITE_STEPS and not self.message(
-                "warning", t("main.back_write_title"), t("main.back_write_text", number=number, title=title),
-                ask=True, default_yes=False):
+                "warning", t("main.back_write_title"), t("main.back_write_text", **words), ask=True,
+                default_yes=False):
             return
         if self.worker:  # 묻는 사이 터미널에서 시작했으면 그대로 둔다
             return
         state = core.State(core.STATE_PATH)
         state.delete(f"step_{target}", "finished_at")
         state.set("next", target)
-        self.on_log(t("main.back_done", number=number, title=title), "say")
+        self.on_log(t("main.back_done", **words), "say")
         self.refresh_idle()
 
     # 실행
@@ -1815,11 +719,9 @@ class MainWindow(QMainWindow):
         Esc나 닫기, 확인에서 아니요는 아무것도 하지 않는다."""
         if self.worker or core.State(core.STATE_PATH).get("next") not in core.STEP_NAMES:
             return
-        target = core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH).plan_start("next")
+        target = self._idle_flow().plan_start("next")
         dialog = MessageDialog(self, "question", t("main.continue_title"),
-                               t("main.continue_text", number=core.STEP_NAMES.index(target) + 1,
-                                 title=core.step_title(target)),
-                               [("yes", t("common.yes")), ("no", t("common.no"))], default="yes")
+                               t("main.continue_text", **step_words(target)), yes_no_buttons(), default="yes")
         self.continue_dialog = dialog
         try:
             dialog.exec()
@@ -1848,8 +750,7 @@ class MainWindow(QMainWindow):
     def message(self, kind, title, text, ask=False, default_yes=True):
         """알림(확인 하나) 또는 예/아니요 질문. 질문이면 '예'를 눌렀는지 돌려준다."""
         if ask:
-            buttons, default, escape = [("yes", t("common.yes")), ("no", t("common.no"))], \
-                "yes" if default_yes else "no", "no"
+            buttons, default, escape = yes_no_buttons(), "yes" if default_yes else "no", "no"
         else:
             buttons, default, escape = [("ok", t("common.ok"))], "ok", "ok"
         dialog = MessageDialog(self, kind, title, text, buttons, default=default, escape=escape)
@@ -1889,12 +790,8 @@ class MainWindow(QMainWindow):
         self.uninstall_on_exit = self.uninstall_on_exit or getattr(self.worker, "uninstall", False)
         self.worker = None
         self.tick_timer.stop()
-        self.hide_work()
-        self.current_task = None
+        self._clear_task(None, "")
         self.step_clock = None
-        self.task_fraction = None
-        self.download_info = ""
-        self.task_info.setToolTip("")
         self._update_snapshot(task=None)
         self.on_log(message, "heading" if status in ("step", "done") else "warn")
         self.events.add("finished", f"{status}: {message}")
@@ -2063,15 +960,19 @@ class MainWindow(QMainWindow):
         self.work_info.hide()
         self.work_info.setText("")
 
-    def on_task_start(self, label, expect, kind):
+    def _clear_task(self, label, tooltip):
+        """작업 줄을 비운다: 작업 막대를 숨기고, 작업 진행도와 다운로드 글자를 지우고, 퍼센트 툴팁을 바꾼다."""
         self.hide_work()
         self.current_task = label
-        self.current_kind = kind
         self.task_fraction = None
         self.download_info = ""
+        self.task_info.setToolTip(tooltip)
+
+    def on_task_start(self, label, expect, kind):
+        self._clear_task(label, "")
+        self.current_kind = kind
         self.task_label.setText(label)
-        self.task_info.setToolTip("")
-        info = t("main.task_expect", duration=core.fmt_dur(expect)) if expect else ""
+        info = t("main.task_expect", duration=runner.fmt_dur(expect)) if expect else ""
         self._update_snapshot(task={"label": label, "fraction": None, "info": info})
         self._update_progress()
 
@@ -2079,14 +980,14 @@ class MainWindow(QMainWindow):
         if label != self.current_task:
             self.on_task_start(label, 0, "")
         self.task_fraction = fraction
-        remaining = eta is not None and t("main.task_remaining", duration=core.fmt_dur(eta))
-        if getattr(self, "current_kind", "") == "download":
+        remaining = eta is not None and t("main.task_remaining", duration=runner.fmt_dur(eta))
+        if self.current_kind == "download":
             # 다운로드: 파일 이름은 왼쪽 라벨, 오른쪽에는 속도와 남은 시간만.
             self.download_info = " · ".join(p for p in (detail, remaining) if p)
             self._update_snapshot(task={"label": label, "fraction": fraction, "info": self.download_info})
         else:
             # 창에는 퍼센트만 둔다. 작업의 진행률·경과·남은 시간은 툴팁과 세션 status에 싣는다.
-            parts = [t("main.task_elapsed", duration=core.fmt_dur(elapsed))]
+            parts = [t("main.task_elapsed", duration=runner.fmt_dur(elapsed))]
             if fraction is not None:
                 parts.insert(0, f"{fraction * 100:.1f}%")
             if detail:
@@ -2103,12 +1004,8 @@ class MainWindow(QMainWindow):
         self._update_progress()
 
     def on_task_done(self, label, elapsed, ok):
-        self.hide_work()
-        info = t("main.task_finished" if ok else "main.task_finished.failed", duration=core.fmt_dur(elapsed))
-        self.current_task = None
-        self.task_fraction = None
-        self.download_info = ""
-        self.task_info.setToolTip(info)
+        info = t("main.task_finished" if ok else "main.task_finished.failed", duration=runner.fmt_dur(elapsed))
+        self._clear_task(None, info)
         self._update_snapshot(task={"label": label, "fraction": 1.0 if ok else None, "info": info})
         self._update_progress()
 
@@ -2124,8 +1021,7 @@ class MainWindow(QMainWindow):
             danger = bool(req.get("danger"))
             d = MessageDialog(self, "danger" if danger else "question",
                               t("dialog.warning_title" if danger else "dialog.ask_title"), req["question"],
-                              [("yes", t("common.yes")), ("no", t("common.no"))],
-                              default="yes" if req["default"] else "no", escape="no")
+                              yes_no_buttons(), default="yes" if req["default"] else "no", escape="no")
             return d, lambda: (d.choice == "yes", False)
         if kind == "choose":
             d = ChooseDialog(self, req["question"], req["options"], req["default"])
@@ -2235,11 +1131,9 @@ def main():
             log_failure("session")
             window.on_log(t("main.session_unavailable", error=exc), "warn")
         app.aboutToQuit.connect(window.stop_server)
-        app.aboutToQuit.connect(lambda: window.uninstall_on_exit and core.schedule_self_delete())
+        app.aboutToQuit.connect(lambda: window.uninstall_on_exit and folders.schedule_self_delete())
         # kill(SIGTERM)이나 Ctrl-C로 끝나도 세션 파일을 지우도록 Qt 이벤트 루프를 빠져나가게 한다.
         # Python 신호 처리기는 이벤트 루프가 Python 코드로 돌아올 때만 불리므로 타이머로 깨운다.
-        import signal
-        from PySide6.QtCore import QTimer
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: app.quit())
         wake = QTimer()

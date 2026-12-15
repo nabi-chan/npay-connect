@@ -18,11 +18,16 @@ description: Npay Connect 설치 도우미의 화면 문구(창, CLI, 설치 흐
 
 | 화면명 | 쓰는 곳 |
 | --- | --- |
-| common | 공통 (시간 단위, 예/아니요 등) |
-| flow, steps, setup, test, dump, unlock, backup, build, install, session_pick, options | `app/core.py` |
-| main, start, dialog, guide | `app/gui.py` |
+| common | 공통 (시간 단위, 예/아니요 등). `app/runner.py`, `app/gui.py`, `app/gui_widgets.py`, `app/gui_dialogs.py` |
+| flow | `app/core.py`, `app/runner.py`(명령 실행), `app/folders.py`(산출물·도구 폴더) |
+| steps, test, dump, unlock, backup, build, install, session_pick | `app/core.py` |
+| setup | `app/setup_tools.py` |
+| options | `app/build_options.py`(빌드 옵션 항목), `app/core.py`(옵션 묻기) |
+| main | `app/gui.py`, `app/gui_widgets.py`(임시 폴더 링크, 단계 상태) |
+| start, guide | `app/gui.py` |
+| dialog | `app/gui_dialogs.py`, `app/gui.py`(질문 대화상자 제목) |
 | cli, env, toolchain | `app/cli.py`, `app/env.py`, `app/toolchain.py` |
-| build_rom, build_hwtest, install_rom, brom_unlock, enter_fastboot, stock_backup, ext4img, build_sdk | `app/scripts/` |
+| build_rom, build_hwtest, install_rom, brom_unlock, enter_fastboot, stock_backup, ext4img, build_sdk | `app/scripts/` (`build_rom.help.*` 일부는 `build_hwtest.py`도 써요) |
 
 ## 확인
 

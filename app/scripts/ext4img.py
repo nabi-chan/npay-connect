@@ -59,8 +59,33 @@ def crc16(crc, data):
     return crc
 
 
+def pad4(n):
+    """4바이트 경계로 올린 길이(디렉터리 항목, 확장 속성 항목·값)."""
+    return (n + 3) & ~3
+
+
 def rec_len_for(name_len):
-    return (8 + name_len + 3) & ~3
+    return pad4(8 + name_len)
+
+
+def bit(bm, i):
+    """비트맵 bm의 i번째 비트가 켜져 있는지."""
+    return bm[i >> 3] & (1 << (i & 7))
+
+
+def count_free(bm, n):
+    """비트맵 앞 n비트 중 꺼진(빈) 비트 수."""
+    return sum(1 for i in range(n) if not bit(bm, i))
+
+
+def extent_header(entries, max_entries, depth):
+    return struct.pack("<HHHHI", EXT_MAGIC, entries, max_entries, depth, 0)
+
+
+def put_dir_entry(block, off, ino, rec_len, name, ftype):
+    """디렉터리 블록의 off에 항목 하나(아이노드, 길이, 이름, 파일 종류)를 쓴다."""
+    struct.pack_into("<IHBB", block, off, ino, rec_len, len(name), ftype)
+    block[off + 8:off + 8 + len(name)] = name
 
 
 class Inode:
@@ -124,14 +149,14 @@ class Inode:
             name = bytes(self.raw[off + 16:off + 16 + name_len])
             value = bytes(self.raw[base + value_offs:base + value_offs + value_size])
             out.append((index, name, value))
-            off += (16 + name_len + 3) & ~3
+            off += pad4(16 + name_len)
         return out
 
     def set_xattrs(self, attrs):
         start = 128 + self.extra_isize
         base = start + 4
         end = self.fs.inode_size
-        need = 4 + sum((16 + len(n) + 3) & ~3 for _, n, _ in attrs) + 4 + sum((len(v) + 3) & ~3 for _, _, v in attrs)
+        need = 4 + sum(pad4(16 + len(n)) for _, n, _ in attrs) + 4 + sum(pad4(len(v)) for _, _, v in attrs)
         require(need <= end - start, t("ext4img.xattr.no_room", ino=self.ino))
         self.raw[start:end] = bytes(end - start)
         if not attrs:
@@ -139,12 +164,12 @@ class Inode:
         self.set32(start, XATTR_MAGIC)
         off, value_end = base, end
         for index, name, value in attrs:
-            value_end -= (len(value) + 3) & ~3
+            value_end -= pad4(len(value))
             # 아이노드 안 항목의 해시는 베이스(e2fsdroid)와 debugfs처럼 0으로 둔다. e2fsck는 0을 받는다.
             struct.pack_into("<BBHIII", self.raw, off, len(name), index, value_end - base, 0, len(value), 0)
             self.raw[off + 16:off + 16 + len(name)] = name
             self.raw[value_end:value_end + len(value)] = value
-            off += (16 + len(name) + 3) & ~3
+            off += pad4(16 + len(name))
 
     def context(self):
         for index, name, value in self.xattrs():
@@ -174,6 +199,14 @@ class Ext4Image:
             raise
 
     def _open(self):
+        self._read_superblock()
+        self._read_gdt()
+        self.bitmaps = {}  # (종류, 그룹) -> bytearray
+        self.dirty_inodes = {}
+        self.touched = set()
+
+    def _read_superblock(self):
+        """슈퍼블록을 읽고 지원하는 기능인지 본 뒤 크기·개수를 꺼낸다."""
         self.f.seek(1024)
         self.sb = bytearray(self.f.read(1024))
         sb = self.sb
@@ -197,7 +230,11 @@ class Ext4Image:
         self.desc_size = struct.unpack_from("<H", sb, 254)[0] if self.is64 else 32
         self.uuid = bytes(sb[104:120])
         self.gdt_csum = bool(self.ro_compat & 0x10)
+        self.has_filetype = bool(self.incompat & 0x2)
         self.groups = -(-(self.blocks_count - self.first_data_block) // self.blocks_per_group)
+
+    def _read_gdt(self):
+        """그룹 디스크립터 표를 읽고 체크섬을 확인한다."""
         gdt_block = self.first_data_block + 1
         self.gdt_off = gdt_block * self.block_size
         self.f.seek(self.gdt_off)
@@ -205,9 +242,6 @@ class Ext4Image:
         for g in range(self.groups):
             require(not self.gdt_csum or self._gd_csum(g) == self._gd16(g, 0x1E),
                     t("ext4img.image.group_checksum", group=g))
-        self.bitmaps = {}  # (종류, 그룹) -> bytearray
-        self.dirty_inodes = {}
-        self.touched = set()
 
     # ------------------------------------------------------------ 저수준
 
@@ -266,12 +300,18 @@ class Ext4Image:
     def gd_flags(self, g): return self._gd16(g, 0x12)
     def gd_itable_unused(self, g): return self._gd_wide(g, 0x1C, 0x32, 16)
 
+    def _bitmap_loc(self, kind, g):
+        return self.block_bitmap_loc(g) if kind == "block" else self.inode_bitmap_loc(g)
+
     def bitmap(self, kind, g):
         key = (kind, g)
         if key not in self.bitmaps:
-            loc = self.block_bitmap_loc(g) if kind == "block" else self.inode_bitmap_loc(g)
-            self.bitmaps[key] = bytearray(self.read_block(loc))
+            self.bitmaps[key] = bytearray(self.read_block(self._bitmap_loc(kind, g)))
         return self.bitmaps[key]
+
+    def _groups_from(self, goal_group):
+        """goal_group부터 한 바퀴 도는 그룹 순서."""
+        return [(goal_group + i) % self.groups for i in range(self.groups)]
 
     def group_blocks(self, g):
         start = self.first_data_block + g * self.blocks_per_group
@@ -281,6 +321,9 @@ class Ext4Image:
         v = struct.unpack_from("<I", self.sb, 12)[0]
         return v | (struct.unpack_from("<I", self.sb, 0x158)[0] << 32 if self.is64 else 0)
 
+    def sb_free_inodes(self):
+        return struct.unpack_from("<I", self.sb, 16)[0]
+
     def sb_set_free_blocks(self, v):
         struct.pack_into("<I", self.sb, 12, v & 0xFFFFFFFF)
         if self.is64:
@@ -288,13 +331,15 @@ class Ext4Image:
 
     # ------------------------------------------------------------ 아이노드
 
+    def _inode_offset(self, ino):
+        g, index = divmod(ino - 1, self.inodes_per_group)
+        return self.inode_table_loc(g) * self.block_size + index * self.inode_size
+
     def inode(self, ino):
         if ino in self.dirty_inodes:
             return self.dirty_inodes[ino]
         require(1 <= ino <= self.inodes_count, t("ext4img.inode.out_of_range", ino=ino))
-        g, index = divmod(ino - 1, self.inodes_per_group)
-        off = self.inode_table_loc(g) * self.block_size + index * self.inode_size
-        self.f.seek(off)
+        self.f.seek(self._inode_offset(ino))
         return Inode(self, ino, self.f.read(self.inode_size))
 
     def save_inode(self, node):
@@ -380,13 +425,6 @@ class Ext4Image:
             require(ino is not None, t("ext4img.path.missing", path=path))
         return ino
 
-    def exists(self, path):
-        try:
-            self.lookup(path)
-            return True
-        except Ext4Error:
-            return False
-
     def stat(self, path):
         node = self.inode(self.lookup(path))
         kind = {S_IFREG: "regular", S_IFDIR: "directory", S_IFLNK: "symlink"}.get(node.kind, "other")
@@ -405,23 +443,11 @@ class Ext4Image:
         """빈 블록 count개를 연속 구간 목록 [(시작, 길이)]으로 잡는다. 가능하면 한 구간으로 잡는다."""
         if count == 0:
             return []
-        order = [(goal_group + i) % self.groups for i in range(self.groups)]
         runs = []
-        for g in order:
+        for g in self._groups_from(goal_group):
             if self.gd_flags(g) & BG_BLOCK_UNINIT or self.gd_free_blocks(g) == 0:
                 continue
-            bm = self.bitmap("block", g)
-            start, n = self.group_blocks(g)
-            i = 0
-            while i < n:
-                if bm[i >> 3] & (1 << (i & 7)):
-                    i += 1
-                    continue
-                j = i
-                while j < n and not bm[j >> 3] & (1 << (j & 7)):
-                    j += 1
-                runs.append((start + i, j - i))
-                i = j
+            runs += self._free_runs(g)
         whole = next((r for r in runs if r[1] >= count), None)
         picked, left = [], count
         for s, n in ([whole] if whole else runs):
@@ -435,12 +461,27 @@ class Ext4Image:
             self._mark_blocks(s, n, True)
         return picked
 
+    def _free_runs(self, g):
+        """그룹 g의 빈 블록 구간 [(시작, 길이)]."""
+        bm = self.bitmap("block", g)
+        start, n = self.group_blocks(g)
+        runs, i = [], 0
+        while i < n:
+            if bit(bm, i):
+                i += 1
+                continue
+            j = i
+            while j < n and not bit(bm, j):
+                j += 1
+            runs.append((start + i, j - i))
+            i = j
+        return runs
+
     def _mark_blocks(self, start, count, used):
         for b in range(start, start + count):
             g, i = divmod(b - self.first_data_block, self.blocks_per_group)
             bm = self.bitmap("block", g)
-            bit = bool(bm[i >> 3] & (1 << (i & 7)))
-            require(bit != used, t("ext4img.alloc.bitmap_state", block=b))
+            require(bool(bit(bm, i)) != used, t("ext4img.alloc.bitmap_state", block=b))
             bm[i >> 3] ^= 1 << (i & 7)
             delta = -1 if used else 1
             self._gd_set_count(g, 0xC, 0x2C, self.gd_free_blocks(g) + delta)
@@ -452,13 +493,13 @@ class Ext4Image:
             self._mark_blocks(s, n, False)
 
     def alloc_inode(self, goal_group, is_dir):
-        for g in [(goal_group + i) % self.groups for i in range(self.groups)]:
+        for g in self._groups_from(goal_group):
             if self.gd_flags(g) & BG_INODE_UNINIT or self.gd_free_inodes(g) == 0:
                 continue
             bm = self.bitmap("inode", g)
             for i in range(self.inodes_per_group):
                 ino = g * self.inodes_per_group + i + 1
-                if ino < self.first_ino or bm[i >> 3] & (1 << (i & 7)):
+                if ino < self.first_ino or bit(bm, i):
                     continue
                 bm[i >> 3] |= 1 << (i & 7)
                 self._gd_set_count(g, 0xE, 0x2E, self.gd_free_inodes(g) - 1)
@@ -467,8 +508,7 @@ class Ext4Image:
                 unused = self.gd_itable_unused(g)
                 if self.gdt_csum and i >= self.inodes_per_group - unused:
                     self._gd_set_count(g, 0x1C, 0x32, self.inodes_per_group - i - 1)
-                free = struct.unpack_from("<I", self.sb, 16)[0]
-                struct.pack_into("<I", self.sb, 16, free - 1)
+                struct.pack_into("<I", self.sb, 16, self.sb_free_inodes() - 1)
                 self.touched.add(g)
                 return ino
         raise Ext4Error(t("ext4img.alloc.no_inodes"))
@@ -487,16 +527,15 @@ class Ext4Image:
         leaf = b"".join(struct.pack("<IHHI", l, n, p >> 32, p & 0xFFFFFFFF) for l, p, n in extents)
         tree_blocks = []
         if len(extents) <= 4:
-            head = struct.pack("<HHHHI", EXT_MAGIC, len(extents), 4, 0, 0)
-            node.raw[40:100] = (head + leaf).ljust(60, b"\0")
+            node.raw[40:100] = (extent_header(len(extents), 4, 0) + leaf).ljust(60, b"\0")
         else:
             cap = (bs - 12) // 12
             require(len(extents) <= cap, t("ext4img.alloc.too_fragmented"))
             (blk, _), = self.alloc_blocks(1, self._goal_group(node.ino))
             tree_blocks.append(blk)
-            self.write_block(blk, (struct.pack("<HHHHI", EXT_MAGIC, len(extents), cap, 0, 0) + leaf).ljust(bs, b"\0"))
+            self.write_block(blk, (extent_header(len(extents), cap, 0) + leaf).ljust(bs, b"\0"))
             index = struct.pack("<IIHH", extents[0][0], blk & 0xFFFFFFFF, blk >> 32, 0)
-            node.raw[40:100] = (struct.pack("<HHHHI", EXT_MAGIC, 1, 4, 1, 0) + index).ljust(60, b"\0")
+            node.raw[40:100] = (extent_header(1, 4, 1) + index).ljust(60, b"\0")
         return tree_blocks
 
     def _write_data(self, node, data):
@@ -524,7 +563,7 @@ class Ext4Image:
         for off in (8, 12, 16):  # atime ctime mtime: 부모 디렉터리와 같게 (재현 가능한 이미지)
             node.set32(off, parent.u32(off))
         node.set32(32, EXTENTS_FL)
-        node.raw[40:100] = struct.pack("<HHHHI", EXT_MAGIC, 0, 4, 0, 0).ljust(60, b"\0")
+        node.raw[40:100] = extent_header(0, 4, 0).ljust(60, b"\0")
         if self.inode_size > 128:
             extra = max(self.want_extra_isize, 32 if self.inode_size >= 160 else 4)
             node.set16(128, extra)
@@ -536,8 +575,13 @@ class Ext4Image:
         """선형 디렉터리에 항목을 넣는다. 빈 자리가 없으면 블록을 하나 더 붙인다."""
         require(not parent.flags & INDEX_FL, t("ext4img.dir.htree"))
         require(len(name) <= 255, t("ext4img.dir.name_too_long"))
+        ftype = ftype if self.has_filetype else 0
+        if not self._link_in_free_space(parent, name, ino, ftype):
+            self._link_in_new_block(parent, name, ino, ftype)
+
+    def _link_in_free_space(self, parent, name, ino, ftype):
+        """있는 디렉터리 블록의 빈 자리(지운 항목, 항목 뒤 여유)에 넣는다. 넣었으면 True."""
         need = rec_len_for(len(name))
-        has_ft = bool(self.incompat & 0x2)
         for pblk, block in self.dir_blocks(parent):
             for off, eino, rec_len, name_len, _ft, _ in self.entries(block):
                 used = rec_len_for(name_len) if eino else 0
@@ -545,19 +589,20 @@ class Ext4Image:
                     if eino:
                         struct.pack_into("<H", block, off + 4, used)
                         off, rec_len = off + used, rec_len - used
-                    struct.pack_into("<IHBB", block, off, ino, rec_len, len(name), ftype if has_ft else 0)
-                    block[off + 8:off + 8 + len(name)] = name
+                    put_dir_entry(block, off, ino, rec_len, name, ftype)
                     self.write_block(pblk, bytes(block))
-                    return
-        # 새 블록을 디렉터리 끝에 붙인다.
+                    return True
+        return False
+
+    def _link_in_new_block(self, parent, name, ino, ftype):
+        """새 블록을 디렉터리 끝에 붙이고 그 블록에 넣는다."""
         bs = self.block_size
         extents, tree = self.extents(parent)
         require(not tree, t("ext4img.dir.deep_tree"))
         nblocks = parent.size // bs
         (blk, _), = self.alloc_blocks(1, self._goal_group(parent.ino))
         block = bytearray(bs)
-        struct.pack_into("<IHBB", block, 0, ino, bs, len(name), ftype if has_ft else 0)
-        block[8:8 + len(name)] = name
+        put_dir_entry(block, 0, ino, bs, name, ftype)
         self.write_block(blk, bytes(block))
         runs = [(p, n) for _, p, n, _ in sorted(extents)]
         if runs and runs[-1][0] + runs[-1][1] == blk and runs[-1][1] < MAX_EXTENT:
@@ -598,11 +643,9 @@ class Ext4Image:
         node = self._new_inode(parent, S_IFDIR | mode, 2)
         bs = self.block_size
         block = bytearray(bs)
-        has_ft = bool(self.incompat & 0x2)
-        struct.pack_into("<IHBB", block, 0, node.ino, 12, 1, 2 if has_ft else 0)
-        block[8:9] = b"."
-        struct.pack_into("<IHBB", block, 12, parent.ino, bs - 12, 2, 2 if has_ft else 0)
-        block[20:22] = b".."
+        ftype = FT[S_IFDIR] if self.has_filetype else 0
+        put_dir_entry(block, 0, node.ino, 12, b".", ftype)
+        put_dir_entry(block, 12, parent.ino, bs - 12, b"..", ftype)
         self._write_data(node, bytes(block))
         node.set_context(context)
         self.save_inode(node)
@@ -616,12 +659,10 @@ class Ext4Image:
 
     def flush(self):
         for node in self.dirty_inodes.values():
-            g, index = divmod(node.ino - 1, self.inodes_per_group)
-            self.f.seek(self.inode_table_loc(g) * self.block_size + index * self.inode_size)
+            self.f.seek(self._inode_offset(node.ino))
             self.f.write(bytes(node.raw))
         for (kind, g), bm in self.bitmaps.items():
-            loc = self.block_bitmap_loc(g) if kind == "block" else self.inode_bitmap_loc(g)
-            self.write_block(loc, bytes(bm))
+            self.write_block(self._bitmap_loc(kind, g), bytes(bm))
         for g in self.touched:
             if self.gdt_csum:
                 self._gd_set16(g, 0x1E, self._gd_csum(g))
@@ -640,15 +681,13 @@ class Ext4Image:
             if self.gdt_csum:
                 require(self._gd_csum(g) == self._gd16(g, 0x1E), t("ext4img.image.group_checksum", group=g))
             if not self.gd_flags(g) & BG_BLOCK_UNINIT:
-                bm = self.bitmap("block", g)
                 _, n = self.group_blocks(g)
-                free = sum(1 for i in range(n) if not bm[i >> 3] & (1 << (i & 7)))
-                require(free == self.gd_free_blocks(g), t("ext4img.check.group_blocks", group=g))
+                require(count_free(self.bitmap("block", g), n) == self.gd_free_blocks(g),
+                        t("ext4img.check.group_blocks", group=g))
             total_blocks += self.gd_free_blocks(g)
             if not self.gd_flags(g) & BG_INODE_UNINIT:
-                bm = self.bitmap("inode", g)
-                free = sum(1 for i in range(self.inodes_per_group) if not bm[i >> 3] & (1 << (i & 7)))
-                require(free == self.gd_free_inodes(g), t("ext4img.check.group_inodes", group=g))
+                require(count_free(self.bitmap("inode", g), self.inodes_per_group) == self.gd_free_inodes(g),
+                        t("ext4img.check.group_inodes", group=g))
             total_inodes += self.gd_free_inodes(g)
         require(total_blocks == self.sb_free_blocks(), t("ext4img.check.super_blocks"))
-        require(total_inodes == struct.unpack_from("<I", self.sb, 16)[0], t("ext4img.check.super_inodes"))
+        require(total_inodes == self.sb_free_inodes(), t("ext4img.check.super_inodes"))

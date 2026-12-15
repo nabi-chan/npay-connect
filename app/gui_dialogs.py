@@ -8,8 +8,13 @@ from PySide6.QtWidgets import (
 )
 
 from .gui_theme import TOKENS, message_pixmap
-from .gui_widgets import Combo, make_button, shorten_temp_paths, style_buttons, wrap_label
+from .gui_widgets import Combo, dialog_button, make_button, named_label, shorten_temp_paths, style_buttons, wrap_label
 from .i18n import t
+
+
+def yes_no_buttons():
+    """예/아니요 질문의 버튼 줄. 문구가 언어를 따르므로 부를 때마다 만든다."""
+    return [("yes", t("common.yes")), ("no", t("common.no"))]
 
 
 class BaseDialog(QDialog):
@@ -26,6 +31,15 @@ class BaseDialog(QDialog):
         self.layout_.addSpacing(8)
         self.layout_.addWidget(box)
 
+    def add_ok_cancel(self, cancel_text=None):
+        """'확인'(초록)과 '멈춤'(cancel_text로 바꿀 수 있다) 버튼 줄을 붙이고 '확인' 버튼을 돌려준다."""
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        ok = style_buttons(box, t("common.ok"), cancel_text=cancel_text)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        self.add_buttons(box)
+        return ok
+
 
 class MessageDialog(BaseDialog):
     """알림과 예/아니요 질문. 제목 줄(아이콘 + 제목), 본문, 버튼 줄. kind는 info, question, warning, danger.
@@ -37,48 +51,53 @@ class MessageDialog(BaseDialog):
     def __init__(self, parent, kind, title, text, buttons, default=None, escape=None, width=480):
         super().__init__(parent, title, width)
         self.kind, self.choice, self.escape = kind, None, escape
-        head = QHBoxLayout()
-        head.setSpacing(12)
-        self.icon = QLabel()
-        ratio = parent.devicePixelRatioF() if parent is not None else 1.0
-        self.icon.setPixmap(message_pixmap(self.ICON, kind, ratio or 1.0))
-        self.icon.setFixedSize(self.ICON, self.ICON)
-        head.addWidget(self.icon, 0, Qt.AlignVCenter)
-        self.title = wrap_label(title, "question")
-        head.addWidget(self.title, 1, Qt.AlignVCenter)
-        self.layout_.addLayout(head)
+        head = self._add_head(parent, title)
         self.text = wrap_label(text, "messageDanger" if kind == "danger" else "message")
         self.text.setContentsMargins(self.ICON + 12, 0, 0, 0)  # 본문은 제목 글자와 줄을 맞춘다
         self.text.setVisible(bool(text))
         self.layout_.addWidget(self.text)
         self.setAccessibleName(title)
         self.setAccessibleDescription(shorten_temp_paths(text))
-
-        box = QDialogButtonBox()
-        roles = {"yes": QDialogButtonBox.YesRole, "no": QDialogButtonBox.NoRole}
-        self.buttons = {}
-        for name, label in buttons:
-            button = box.addButton(label, roles.get(name, QDialogButtonBox.AcceptRole))
-            button.setCursor(Qt.PointingHandCursor)
-            button.setMinimumWidth(104)
-            button.clicked.connect(lambda _=False, n=name: self._pick(n))
-            self.buttons[name] = button
-        default = default or buttons[0][0]
-        for name, button in self.buttons.items():
-            button.setAutoDefault(False)
-            if name == default:
-                button.setObjectName("primary")
-            elif kind == "danger" and name == "yes":
-                button.setObjectName("danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
-        self.buttons[default].setDefault(True)
-        self.buttons[default].setFocus()
-        self.add_buttons(box)
+        self._add_choice_buttons(buttons, default or buttons[0][0])
         # 폭을 고정하고 줄바꿈 라벨의 높이를 그 폭으로 미리 잰다. 재지 않으면 Qt가 좁은 폭으로 재서 위아래가 뜬다.
         self.setFixedWidth(width)
         inner = width - self.layout_.contentsMargins().left() - self.layout_.contentsMargins().right()
         for label, room in ((self.title, inner - self.ICON - head.spacing()), (self.text, inner)):
             label.ensurePolished()
             label.setFixedHeight(label.heightForWidth(room))
+
+    def _add_head(self, parent, title):
+        """제목 줄: 종류 아이콘과 제목."""
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        self.icon = QLabel()
+        ratio = parent.devicePixelRatioF() if parent is not None else 1.0
+        self.icon.setPixmap(message_pixmap(self.ICON, self.kind, ratio or 1.0))
+        self.icon.setFixedSize(self.ICON, self.ICON)
+        head.addWidget(self.icon, 0, Qt.AlignVCenter)
+        self.title = wrap_label(title, "question")
+        head.addWidget(self.title, 1, Qt.AlignVCenter)
+        self.layout_.addLayout(head)
+        return head
+
+    def _add_choice_buttons(self, buttons, default):
+        """버튼 줄. 기본 버튼은 초록(primary)이고 포커스를 받는다. danger면 '예'를 빨간 외곽선으로 둔다."""
+        box = QDialogButtonBox()
+        roles = {"yes": QDialogButtonBox.YesRole, "no": QDialogButtonBox.NoRole}
+        self.buttons = {}
+        for name, label in buttons:
+            button = dialog_button(box.addButton(label, roles.get(name, QDialogButtonBox.AcceptRole)))
+            button.clicked.connect(lambda _=False, n=name: self._pick(n))
+            self.buttons[name] = button
+        for name, button in self.buttons.items():
+            button.setAutoDefault(False)
+            if name == default:
+                button.setObjectName("primary")
+            elif self.kind == "danger" and name == "yes":
+                button.setObjectName("danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
+        self.buttons[default].setDefault(True)
+        self.buttons[default].setFocus()
+        self.add_buttons(box)
 
     def default_button(self):
         return next(b for b in self.buttons.values() if b.isDefault())
@@ -139,13 +158,9 @@ class ChooseDialog(BaseDialog):
             layout.addWidget(row)
             if default == i:
                 row.radio.setChecked(True)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.ok = style_buttons(buttons, t("common.ok"))
+        self.ok = self.add_ok_cancel()
         self.ok.setEnabled(default is not None)
         self.group.idClicked.connect(lambda _: self.ok.setEnabled(True))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
 
 
 class CheckDelegate(QStyledItemDelegate):
@@ -236,8 +251,7 @@ class MultiSelect(QWidget):
             item.setSizeHint(QSize(0, self.ROW))
             self.list.addItem(item)
         lay.addWidget(self.list)
-        self.count = QLabel()
-        self.count.setObjectName("help")
+        self.count = named_label("help")
         self.count.setVisible(summary)
         lay.addWidget(self.count)
         self.search.textChanged.connect(self._filter)
@@ -281,13 +295,9 @@ class ChooseManyDialog(BaseDialog):
         self.layout_.addWidget(wrap_label(question, "question"))
         self.multi = MultiSelect(choices, default, question)
         self.layout_.addWidget(self.multi)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        ok = style_buttons(buttons, t("common.ok"))
+        ok = self.add_ok_cancel()
         self.multi.changed.connect(lambda: ok.setEnabled(bool(self.multi.selected())))
         ok.setEnabled(bool(self.multi.selected()))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
 
 
 class OptionsDialog(BaseDialog):
@@ -306,40 +316,39 @@ class OptionsDialog(BaseDialog):
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
         grid.setColumnStretch(1, 1)
-        multi_fields = []
+        for f in fields:
+            if not getattr(f, "multi", False):
+                self._add_combo(grid, f)
+        layout.addLayout(grid)
         for f in fields:
             if getattr(f, "multi", False):
-                multi_fields.append(f)
-                continue
-            combo = Combo()
-            combo.setAccessibleName(f.label)
-            for value, text in f.choices:
-                combo.addItem(text, value)
-            combo.setCurrentIndex(max(0, [v for v, _ in f.choices].index(f.default)))
-            label = QLabel(f.label)
-            label.setObjectName("field")
-            label.setBuddy(combo)
-            row = grid.rowCount()
-            grid.addWidget(label, row, 0, Qt.AlignLeft | Qt.AlignVCenter)
-            grid.addWidget(combo, row, 1)
-            self.combos[f.key] = combo
-        layout.addLayout(grid)
-        for f in multi_fields:
-            layout.addSpacing(20)
-            label = QLabel(f.label)
-            label.setObjectName("field")
-            layout.addWidget(label)
-            multi = MultiSelect(f.choices, f.default, f.label, summary=False)
-            multi.changed.connect(self._validate)
-            layout.addWidget(multi)
-            self.multis[f.key] = multi
+                self._add_multi(f)
         layout.addSpacing(12)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.ok = style_buttons(buttons, t("common.ok"))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
+        self.ok = self.add_ok_cancel()
         self._validate()
+
+    def _add_combo(self, grid, f):
+        """하나 고르기: 표의 한 줄에 라벨과 드롭다운."""
+        combo = Combo()
+        combo.setAccessibleName(f.label)
+        for value, text in f.choices:
+            combo.addItem(text, value)
+        combo.setCurrentIndex(max(0, [v for v, _ in f.choices].index(f.default)))
+        label = named_label("field", f.label)
+        label.setBuddy(combo)
+        row = grid.rowCount()
+        grid.addWidget(label, row, 0, Qt.AlignLeft | Qt.AlignVCenter)
+        grid.addWidget(combo, row, 1)
+        self.combos[f.key] = combo
+
+    def _add_multi(self, f):
+        """여러 개 고르기: 표 아래에 라벨과 체크 목록."""
+        self.layout_.addSpacing(20)
+        self.layout_.addWidget(named_label("field", f.label))
+        multi = MultiSelect(f.choices, f.default, f.label, summary=False)
+        multi.changed.connect(self._validate)
+        self.layout_.addWidget(multi)
+        self.multis[f.key] = multi
 
     def _validate(self):
         if hasattr(self, "ok"):
@@ -370,11 +379,7 @@ class PathDialog(BaseDialog):
             row.addWidget(self._button(t("dialog.path_file"),
                                        lambda: QFileDialog.getOpenFileName(self, question, self.edit.text())[0]))
         layout.addLayout(row)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_buttons(buttons, t("common.ok"))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
+        self.add_ok_cancel()
 
     def _button(self, text, pick):
         button = make_button(text)
@@ -397,11 +402,7 @@ class TextDialog(BaseDialog):
         if password:
             self.edit.setEchoMode(QLineEdit.Password)
         self.layout_.addWidget(self.edit)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_buttons(buttons, t("common.ok"), cancel_text=t("common.cancel") if password else None)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.add_buttons(buttons)
+        self.add_ok_cancel(cancel_text=t("common.cancel") if password else None)
 
 
 def describe_question(qid, req):

@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import signal
 import sys
 import threading
 import time
@@ -22,18 +23,18 @@ from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMainWindow, QProgressBar, QStackedWidget, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QMainWindow, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import core, env, folders, runner, session, toolchain
 from .gui_dialogs import (
     ChooseDialog, ChooseManyDialog, MessageDialog, OptionsDialog, PathDialog, TextDialog, check_answer,
-    describe_question,
+    describe_question, yes_no_buttons,
 )
 from .gui_theme import THEMES, TOKENS, apply_theme, app_icon, app_pixmap, motion_allowed, mono_font
 from .gui_widgets import (
     CURRENT_ROLE, NUMBER_ROLE, STATE_ROLE, STEP_ROLE, HintLabel, LogView, NoticePanel, StepDelegate, card,
-    insert_linked, make_button, set_linked_text, state_label, wrap_label,
+    insert_linked, make_button, named_label, progress_bar, set_linked_text, state_label, wrap_label,
 )
 from .i18n import LANGUAGES, language, set_language, t
 from .ui import UI, Abort, Cancelled
@@ -41,6 +42,11 @@ from .ui import UI, Abort, Cancelled
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LOG_FILE = core.ROOT / "work" / "gui.log"
 LOGS_DIR = core.ROOT / "work" / "logs"  # 창 기록. 시리얼 같은 단말 정보가 들어갈 수 있어 저장소 밖(gitignore)에 둔다.
+
+
+def step_words(step):
+    """문구의 {number}, {title} 자리표시자에 넣을 단계 번호(1부터)와 제목."""
+    return {"number": core.STEP_NAMES.index(step) + 1, "title": core.step_title(step)}
 
 
 # ------------------------------------------------------------------ 작업 스레드
@@ -136,8 +142,7 @@ class Worker(QThread):
             flow.run_flow(start, single=single)
             self.uninstall = flow.uninstall_pending
             if single and flow.next_step() != "finished":
-                self.finished_with.emit("step", t("main.finished_step", number=core.STEP_NAMES.index(start) + 1,
-                                                  title=core.step_title(start)))
+                self.finished_with.emit("step", t("main.finished_step", **step_words(start)))
                 return
             self.finished_with.emit("done", t("main.finished_all"))
         except Cancelled:
@@ -170,58 +175,19 @@ class StartPage(QWidget):
         mark.setFixedSize(56, 56)
         lay.addWidget(mark)
         lay.addSpacing(6)
-        self.title = QLabel()
-        self.title.setObjectName("startTitle")
+        self.title = named_label("startTitle")
         lay.addWidget(self.title)
         lay.addSpacing(18)
-        self.language_label = QLabel()
-        self.language_label.setObjectName("fieldLabel")
-        lay.addWidget(self.language_label)
-        self.language_switch = card("segmented")
-        seg = QHBoxLayout(self.language_switch)
-        seg.setContentsMargins(2, 2, 2, 2)
-        seg.setSpacing(2)
-        self.language_group = QButtonGroup(self)
-        self.language_buttons = {}
-        for code in LANGUAGES:
-            button = make_button(t(f"common.language.{code}"), "segment")
-            button.setCheckable(True)
-            button.setMinimumHeight(40)
-            self.language_group.addButton(button)
-            self.language_buttons[code] = button
-            button.clicked.connect(lambda _=False, c=code: self.window.set_language(c))
-            seg.addWidget(button, 1)
-        lay.addWidget(self.language_switch)
+        self._add_language_switch(lay)
         lay.addSpacing(14)
-        self.folder_label = QLabel()
-        self.folder_label.setObjectName("fieldLabel")
-        lay.addWidget(self.folder_label)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.folder = QLineEdit(core.State(core.STATE_PATH).get("output_dir") or folders.default_output_dir())
-        self.folder.setMinimumHeight(40)
-        row.addWidget(self.folder, 1)
-        self.browse = make_button("")
-        self.browse.clicked.connect(self._browse)
-        row.addWidget(self.browse)
-        lay.addLayout(row)
+        self.folder_label, self.folder, self.browse = self._add_folder_field(
+            lay, core.State(core.STATE_PATH).get("output_dir") or folders.default_output_dir(), "start.folder")
         # 도구(JDK, Android SDK 등 약 3.4GB)와 받은 큰 파일(GSI 등)을 둘 폴더. 기본은 OS 임시 폴더다.
         # NPAY_TEMP로 정했으면 그 값을 보여 주기만 한다.
         lay.addSpacing(10)
-        self.tools_label = QLabel()
-        self.tools_label.setObjectName("fieldLabel")
-        lay.addWidget(self.tools_label)
-        tools_row = QHBoxLayout()
-        tools_row.setSpacing(8)
-        self.tools = QLineEdit(str(toolchain.TEMP))
-        self.tools.setMinimumHeight(40)
+        self.tools_label, self.tools, self.tools_browse = self._add_folder_field(lay, str(toolchain.TEMP), "start.tools")
         self.tools.setEnabled(not os.environ.get("NPAY_TEMP"))
-        tools_row.addWidget(self.tools, 1)
-        self.tools_browse = make_button("")
         self.tools_browse.setEnabled(self.tools.isEnabled())
-        self.tools_browse.clicked.connect(self._browse_tools)
-        tools_row.addWidget(self.tools_browse)
-        lay.addLayout(tools_row)
         self.tools_help = wrap_label("", "help")
         lay.addWidget(self.tools_help)
         self.error = wrap_label("", "danger")
@@ -241,6 +207,41 @@ class StartPage(QWidget):
         outer.addLayout(holder)
         outer.addStretch(3)
         self.retranslate()
+
+    def _add_language_switch(self, lay):
+        """언어 고르기: 라벨과 세그먼트 버튼. 누르면 바로 그 언어로 바꾼다."""
+        self.language_label = named_label("fieldLabel")
+        lay.addWidget(self.language_label)
+        self.language_switch = card("segmented")
+        seg = QHBoxLayout(self.language_switch)
+        seg.setContentsMargins(2, 2, 2, 2)
+        seg.setSpacing(2)
+        self.language_group = QButtonGroup(self)
+        self.language_buttons = {}
+        for code in LANGUAGES:
+            button = make_button(t(f"common.language.{code}"), "segment")
+            button.setCheckable(True)
+            button.setMinimumHeight(40)
+            self.language_group.addButton(button)
+            self.language_buttons[code] = button
+            button.clicked.connect(lambda _=False, c=code: self.window.set_language(c))
+            seg.addWidget(button, 1)
+        lay.addWidget(self.language_switch)
+
+    def _add_folder_field(self, lay, text, title_key):
+        """라벨, 폴더 칸, '폴더 고르기' 버튼. 버튼으로 고른 폴더를 칸에 쓴다. (라벨, 칸, 버튼)을 돌려준다."""
+        label = named_label("fieldLabel")
+        lay.addWidget(label)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        edit = QLineEdit(text)
+        edit.setMinimumHeight(40)
+        row.addWidget(edit, 1)
+        browse = make_button("")
+        browse.clicked.connect(lambda _=False: self._pick_folder(edit, title_key))
+        row.addWidget(browse)
+        lay.addLayout(row)
+        return label, edit, browse
 
     def showEvent(self, event):
         # 첫 포커스를 '시작'에 둔다. 언어 칸에 두면 포커스 테두리 때문에 고른 언어가 헷갈린다.
@@ -262,15 +263,10 @@ class StartPage(QWidget):
         self.tools_help.setText(t("start.tools_env") if os.environ.get("NPAY_TEMP") else t("start.tools_help"))
         self.start_button.setText(t("start.start_button"))
 
-    def _browse(self):
-        chosen = QFileDialog.getExistingDirectory(self, t("start.folder"), self.folder.text())
+    def _pick_folder(self, edit, title_key):
+        chosen = QFileDialog.getExistingDirectory(self, t(title_key), edit.text())
         if chosen:
-            self.folder.setText(chosen)
-
-    def _browse_tools(self):
-        chosen = QFileDialog.getExistingDirectory(self, t("start.tools"), self.tools.text())
-        if chosen:
-            self.tools.setText(chosen)
+            edit.setText(chosen)
 
     def accept(self):
         try:
@@ -309,6 +305,7 @@ class MainWindow(QMainWindow):
         self.uninstall_on_exit = False
         self.cancellable = True
         self.current_task = None
+        self.current_kind = ""
         self.events = session.EventLog()
         self.window_log = WindowLog()
         self.pending = None  # 열려 있는 질문 {id, req, dialog, remote}
@@ -316,7 +313,6 @@ class MainWindow(QMainWindow):
         self.server = None
         self._snapshot_lock = threading.Lock()
         self.snapshot = {"steps": {}, "current": None, "overall": None, "task": None, "notice": ""}
-        self.last_idle = None
         self.guide_shown = False
         self.flow_finished = False
         self.progress_value = 0.0  # 막대 값(0~1). 한 단계 안에서는 줄어들지 않는다.
@@ -426,16 +422,40 @@ class MainWindow(QMainWindow):
         # 머리: 제목 (언어는 시작 화면에서 고른다)
         top = QHBoxLayout()
         top.setSpacing(10)
-        self.title_label = QLabel()
-        self.title_label.setObjectName("title")
+        self.title_label = named_label("title")
         top.addWidget(self.title_label)
         top.addStretch(1)
         root.addLayout(top)
 
         body = QHBoxLayout()
         body.setSpacing(16)
+        body.addLayout(self._build_rail())
+        body.addWidget(self._build_work_panel(), 1)
+        root.addLayout(body, 1)
+        root.addLayout(self._build_buttons())
 
-        # 왼쪽 레일: 단계 목록. 고르는 목록이 아니라 상태와 툴팁(설명)만 보여 준다.
+        # 체크포인트가 없으면 시작 화면(언어, 산출물 폴더)을 먼저 보여 준다.
+        self.start_page = StartPage(self)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.start_page)
+        self.stack.addWidget(central)
+        self.stack.setCurrentWidget(central if core.STATE_PATH.exists() else self.start_page)
+        self.main_page = central
+        self.setCentralWidget(self.stack)
+
+        # 움직임은 진행 중 LED의 은은한 깜빡임 하나뿐이다.
+        self.pulse_timer = QTimer(self)
+        self.pulse_timer.setInterval(50)
+        self.pulse_timer.timeout.connect(self._pulse)
+        # 실행 중에는 1초마다 이 단계의 남은 시간과 막대를 다시 계산한다.
+        self.tick_timer = QTimer(self)
+        self.tick_timer.setInterval(1000)
+        self.tick_timer.timeout.connect(self._tick)
+        self.step_clock = None  # (이 단계를 시작한 시각, 이 단계 예상 초)
+        self.last_step = None
+
+    def _build_rail(self):
+        """왼쪽 레일: 단계 목록. 고르는 목록이 아니라 상태와 툴팁(설명)만 보여 준다."""
         rail = QVBoxLayout()
         rail.setContentsMargins(0, 0, 0, 0)
         rail.setSpacing(12)
@@ -457,25 +477,23 @@ class MainWindow(QMainWindow):
             self.step_list.addItem(item)
         rail.addWidget(self.step_list)
         rail.addStretch(1)
-        body.addLayout(rail)
+        return rail
 
-        # 오른쪽 작업 패널: 현재 단계와 이 단계의 남은 시간, 지금 할 일, 전체 진행 막대, 기록
+    def _build_work_panel(self):
+        """오른쪽 작업 패널: 현재 단계와 이 단계의 남은 시간, 지금 할 일, 전체 진행 막대, 기록."""
         work = card("panel")
         wlay = QVBoxLayout(work)
         wlay.setContentsMargins(24, 20, 24, 24)
         wlay.setSpacing(16)
         head = QHBoxLayout()
         head.setSpacing(10)
-        self.step_index = QLabel()
-        self.step_index.setObjectName("stepIndex")
+        self.step_index = named_label("stepIndex")
         head.addWidget(self.step_index, 0, Qt.AlignTop)
-        self.step_title = QLabel()
-        self.step_title.setObjectName("stepTitle")
+        self.step_title = named_label("stepTitle")
         head.addWidget(self.step_title, 1, Qt.AlignTop)
         eta = QVBoxLayout()
         eta.setSpacing(2)
-        self.eta_label = QLabel()
-        self.eta_label.setObjectName("eta")
+        self.eta_label = named_label("eta")
         self.eta_label.setAlignment(Qt.AlignRight)
         eta.addWidget(self.eta_label)
         head.addLayout(eta)
@@ -485,39 +503,7 @@ class MainWindow(QMainWindow):
         self.notice_text = self.notice.text
         self.notice.hide()
         wlay.addWidget(self.notice)
-
-        # 전체 진행 막대 하나. 왼쪽은 지금 작업(없으면 단계) 이름, 오른쪽은 다운로드면 속도·남은 시간, 아니면 퍼센트.
-        # 윗줄은 전체 진행 막대, 아랫줄은 진행률을 아는 작업(해시, zip, 풀기, USER 읽기 등) 동안만 보이는 작업 막대다.
-        self.task_row = QWidget()
-        task = QGridLayout(self.task_row)
-        task.setContentsMargins(0, 0, 0, 0)
-        task.setHorizontalSpacing(16)
-        task.setVerticalSpacing(6)
-        task.setColumnStretch(1, 1)
-        self.task_label = QLabel()
-        self.task_label.setObjectName("taskLabel")
-        task.addWidget(self.task_label, 0, 0)
-        self.task_bar = QProgressBar()
-        self.task_bar.setRange(0, 1000)
-        self.task_bar.setTextVisible(False)
-        self.task_bar.setFixedHeight(6)
-        task.addWidget(self.task_bar, 0, 1, Qt.AlignVCenter)
-        self.task_info = QLabel("")
-        self.task_info.setObjectName("taskInfo")
-        self.task_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        task.addWidget(self.task_info, 0, 2)
-        self.work_bar = QProgressBar()
-        self.work_bar.setObjectName("workBar")
-        self.work_bar.setRange(0, 1000)
-        self.work_bar.setTextVisible(False)
-        self.work_bar.setFixedHeight(4)
-        task.addWidget(self.work_bar, 1, 1, 1, 2, Qt.AlignVCenter)  # 퍼센트 칸까지 걸쳐 윗줄 막대 폭을 줄이지 않는다
-        self.work_info = QLabel("")
-        self.work_info.setObjectName("workInfo")
-        self.work_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        task.addWidget(self.work_info, 2, 1, 1, 2)
-        self.hide_work()
-        wlay.addWidget(self.task_row)
+        wlay.addWidget(self._build_task_row())
 
         self.log = LogView()
         self.log.setObjectName("log")
@@ -525,12 +511,36 @@ class MainWindow(QMainWindow):
         self.log.setMaximumBlockCount(20000)
         self.log.setFont(mono_font(13))
         wlay.addWidget(self.log, 1)
-        body.addWidget(work, 1)
-        root.addLayout(body, 1)
+        return work
 
-        # 아래: 왼쪽에 '이전', 오른쪽에 '다음'. '다음'(초록)은 쉬는 중에 체크포인트의 다음 단계 하나를 하고 멈춘다.
-        # 진행 중에는 같은 버튼이 '멈춤'(빨간 외곽선)이 된다. 기기에 쓰는 중이라 못 누르면 왼쪽에 이유를 적는다.
-        # '이전'은 쉬는 중에만 눌리고, 체크포인트의 다음 단계를 하나 앞으로 옮긴다(기기에는 쓰지 않는다).
+    def _build_task_row(self):
+        """전체 진행 막대 하나. 왼쪽은 지금 작업(없으면 단계) 이름, 오른쪽은 다운로드면 속도·남은 시간, 아니면 퍼센트.
+        윗줄은 전체 진행 막대, 아랫줄은 진행률을 아는 작업(해시, zip, 풀기, USER 읽기 등) 동안만 보이는 작업 막대다."""
+        self.task_row = QWidget()
+        task = QGridLayout(self.task_row)
+        task.setContentsMargins(0, 0, 0, 0)
+        task.setHorizontalSpacing(16)
+        task.setVerticalSpacing(6)
+        task.setColumnStretch(1, 1)
+        self.task_label = named_label("taskLabel")
+        task.addWidget(self.task_label, 0, 0)
+        self.task_bar = progress_bar("", 6)
+        task.addWidget(self.task_bar, 0, 1, Qt.AlignVCenter)
+        self.task_info = named_label("taskInfo")
+        self.task_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        task.addWidget(self.task_info, 0, 2)
+        self.work_bar = progress_bar("workBar", 4)
+        task.addWidget(self.work_bar, 1, 1, 1, 2, Qt.AlignVCenter)  # 퍼센트 칸까지 걸쳐 윗줄 막대 폭을 줄이지 않는다
+        self.work_info = named_label("workInfo")
+        self.work_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        task.addWidget(self.work_info, 2, 1, 1, 2)
+        self.hide_work()
+        return self.task_row
+
+    def _build_buttons(self):
+        """아래: 왼쪽에 '이전', 오른쪽에 '다음'. '다음'(초록)은 쉬는 중에 체크포인트의 다음 단계 하나를 하고 멈춘다.
+        진행 중에는 같은 버튼이 '멈춤'(빨간 외곽선)이 된다. 기기에 쓰는 중이라 못 누르면 왼쪽에 이유를 적는다.
+        '이전'은 쉬는 중에만 눌리고, 체크포인트의 다음 단계를 하나 앞으로 옮긴다(기기에는 쓰지 않는다)."""
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
         self.back_button = make_button("")
@@ -541,26 +551,7 @@ class MainWindow(QMainWindow):
         self.action_button = make_button("", "primary")
         self.next_text = ""  # 쉬는 중에 버튼에 쓸 '다음: N. 제목'
         buttons.addWidget(self.action_button)
-        root.addLayout(buttons)
-        # 체크포인트가 없으면 시작 화면(언어, 산출물 폴더)을 먼저 보여 준다.
-        self.start_page = StartPage(self)
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.start_page)
-        self.stack.addWidget(central)
-        self.stack.setCurrentWidget(central if core.STATE_PATH.exists() else self.start_page)
-        self.main_page = central
-        self.setCentralWidget(self.stack)
-
-        # 움직임은 진행 중 LED의 은은한 깜빡임 하나뿐이다.
-        self.pulse_timer = QTimer(self)
-        self.pulse_timer.setInterval(50)
-        self.pulse_timer.timeout.connect(self._pulse)
-        # 실행 중에는 1초마다 이 단계의 남은 시간과 막대를 다시 계산한다.
-        self.tick_timer = QTimer(self)
-        self.tick_timer.setInterval(1000)
-        self.tick_timer.timeout.connect(self._tick)
-        self.step_clock = None  # (이 단계를 시작한 시각, 이 단계 예상 초)
-        self.last_step = None
+        return buttons
 
     def retranslate(self):
         """지금 언어로 고정 문구를 다시 쓴다. 기록에 이미 쓴 줄은 그대로 둔다."""
@@ -614,8 +605,12 @@ class MainWindow(QMainWindow):
     # 대기 화면
     last_overall = None
 
+    def _idle_flow(self):
+        """쉬는 중에 체크포인트를 읽는 흐름. 단계를 실행하지 않는다."""
+        return core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH)
+
     def refresh_idle(self):
-        flow = core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH)
+        flow = self._idle_flow()
         target = flow.plan_start("next")  # '다음'이 할 단계. 체크포인트가 없으면 1단계, 다 끝났으면 None
         self.flow_finished = target is None
         states = {s: {"done": "done", "skipped": "skipped"}.get(flow.step_status(s), "pending") for s in core.STEP_NAMES}
@@ -632,8 +627,7 @@ class MainWindow(QMainWindow):
         else:
             self.eta_label.setText("")  # '이전'으로 다 끝난 흐름에서 돌아오면 마친 시각을 지운다
             flow.report_overall(target)
-            self.next_text = t("main.next_button", number=core.STEP_NAMES.index(target) + 1,
-                               title=core.step_title(target))
+            self.next_text = t("main.next_button", **step_words(target))
         if not self.log.toPlainText().strip():
             self.on_log(t("guide.usage"), "say")
             self.guide_shown = True
@@ -679,7 +673,7 @@ class MainWindow(QMainWindow):
             return core.STEP_NAMES[-1]
         if nxt not in core.STEP_NAMES:
             return None
-        current = core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH).plan_start("next")
+        current = self._idle_flow().plan_start("next")
         index = core.STEP_NAMES.index(current)
         return core.STEP_NAMES[index - 1] if index > 0 else None
 
@@ -689,17 +683,17 @@ class MainWindow(QMainWindow):
         target = self.back_target()
         if self.worker or target is None:
             return
-        number, title = core.STEP_NAMES.index(target) + 1, core.step_title(target)
+        words = step_words(target)
         if target in core.WRITE_STEPS and not self.message(
-                "warning", t("main.back_write_title"), t("main.back_write_text", number=number, title=title),
-                ask=True, default_yes=False):
+                "warning", t("main.back_write_title"), t("main.back_write_text", **words), ask=True,
+                default_yes=False):
             return
         if self.worker:  # 묻는 사이 터미널에서 시작했으면 그대로 둔다
             return
         state = core.State(core.STATE_PATH)
         state.delete(f"step_{target}", "finished_at")
         state.set("next", target)
-        self.on_log(t("main.back_done", number=number, title=title), "say")
+        self.on_log(t("main.back_done", **words), "say")
         self.refresh_idle()
 
     # 실행
@@ -725,11 +719,9 @@ class MainWindow(QMainWindow):
         Esc나 닫기, 확인에서 아니요는 아무것도 하지 않는다."""
         if self.worker or core.State(core.STATE_PATH).get("next") not in core.STEP_NAMES:
             return
-        target = core.Flow(GuiUI(self.bridge, self.cancel_event), core.STATE_PATH).plan_start("next")
+        target = self._idle_flow().plan_start("next")
         dialog = MessageDialog(self, "question", t("main.continue_title"),
-                               t("main.continue_text", number=core.STEP_NAMES.index(target) + 1,
-                                 title=core.step_title(target)),
-                               [("yes", t("common.yes")), ("no", t("common.no"))], default="yes")
+                               t("main.continue_text", **step_words(target)), yes_no_buttons(), default="yes")
         self.continue_dialog = dialog
         try:
             dialog.exec()
@@ -758,8 +750,7 @@ class MainWindow(QMainWindow):
     def message(self, kind, title, text, ask=False, default_yes=True):
         """알림(확인 하나) 또는 예/아니요 질문. 질문이면 '예'를 눌렀는지 돌려준다."""
         if ask:
-            buttons, default, escape = [("yes", t("common.yes")), ("no", t("common.no"))], \
-                "yes" if default_yes else "no", "no"
+            buttons, default, escape = yes_no_buttons(), "yes" if default_yes else "no", "no"
         else:
             buttons, default, escape = [("ok", t("common.ok"))], "ok", "ok"
         dialog = MessageDialog(self, kind, title, text, buttons, default=default, escape=escape)
@@ -799,12 +790,8 @@ class MainWindow(QMainWindow):
         self.uninstall_on_exit = self.uninstall_on_exit or getattr(self.worker, "uninstall", False)
         self.worker = None
         self.tick_timer.stop()
-        self.hide_work()
-        self.current_task = None
+        self._clear_task(None, "")
         self.step_clock = None
-        self.task_fraction = None
-        self.download_info = ""
-        self.task_info.setToolTip("")
         self._update_snapshot(task=None)
         self.on_log(message, "heading" if status in ("step", "done") else "warn")
         self.events.add("finished", f"{status}: {message}")
@@ -973,14 +960,18 @@ class MainWindow(QMainWindow):
         self.work_info.hide()
         self.work_info.setText("")
 
-    def on_task_start(self, label, expect, kind):
+    def _clear_task(self, label, tooltip):
+        """작업 줄을 비운다: 작업 막대를 숨기고, 작업 진행도와 다운로드 글자를 지우고, 퍼센트 툴팁을 바꾼다."""
         self.hide_work()
         self.current_task = label
-        self.current_kind = kind
         self.task_fraction = None
         self.download_info = ""
+        self.task_info.setToolTip(tooltip)
+
+    def on_task_start(self, label, expect, kind):
+        self._clear_task(label, "")
+        self.current_kind = kind
         self.task_label.setText(label)
-        self.task_info.setToolTip("")
         info = t("main.task_expect", duration=runner.fmt_dur(expect)) if expect else ""
         self._update_snapshot(task={"label": label, "fraction": None, "info": info})
         self._update_progress()
@@ -990,7 +981,7 @@ class MainWindow(QMainWindow):
             self.on_task_start(label, 0, "")
         self.task_fraction = fraction
         remaining = eta is not None and t("main.task_remaining", duration=runner.fmt_dur(eta))
-        if getattr(self, "current_kind", "") == "download":
+        if self.current_kind == "download":
             # 다운로드: 파일 이름은 왼쪽 라벨, 오른쪽에는 속도와 남은 시간만.
             self.download_info = " · ".join(p for p in (detail, remaining) if p)
             self._update_snapshot(task={"label": label, "fraction": fraction, "info": self.download_info})
@@ -1013,12 +1004,8 @@ class MainWindow(QMainWindow):
         self._update_progress()
 
     def on_task_done(self, label, elapsed, ok):
-        self.hide_work()
         info = t("main.task_finished" if ok else "main.task_finished.failed", duration=runner.fmt_dur(elapsed))
-        self.current_task = None
-        self.task_fraction = None
-        self.download_info = ""
-        self.task_info.setToolTip(info)
+        self._clear_task(None, info)
         self._update_snapshot(task={"label": label, "fraction": 1.0 if ok else None, "info": info})
         self._update_progress()
 
@@ -1034,8 +1021,7 @@ class MainWindow(QMainWindow):
             danger = bool(req.get("danger"))
             d = MessageDialog(self, "danger" if danger else "question",
                               t("dialog.warning_title" if danger else "dialog.ask_title"), req["question"],
-                              [("yes", t("common.yes")), ("no", t("common.no"))],
-                              default="yes" if req["default"] else "no", escape="no")
+                              yes_no_buttons(), default="yes" if req["default"] else "no", escape="no")
             return d, lambda: (d.choice == "yes", False)
         if kind == "choose":
             d = ChooseDialog(self, req["question"], req["options"], req["default"])
@@ -1148,8 +1134,6 @@ def main():
         app.aboutToQuit.connect(lambda: window.uninstall_on_exit and folders.schedule_self_delete())
         # kill(SIGTERM)이나 Ctrl-C로 끝나도 세션 파일을 지우도록 Qt 이벤트 루프를 빠져나가게 한다.
         # Python 신호 처리기는 이벤트 루프가 Python 코드로 돌아올 때만 불리므로 타이머로 깨운다.
-        import signal
-        from PySide6.QtCore import QTimer
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: app.quit())
         wake = QTimer()

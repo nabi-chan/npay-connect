@@ -8,8 +8,8 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen, QTextCharFormat
 from PySide6.QtWidgets import (
-    QComboBox, QDialogButtonBox, QFrame, QLabel, QPlainTextEdit, QPushButton, QSizePolicy, QStyledItemDelegate,
-    QVBoxLayout,
+    QComboBox, QDialogButtonBox, QFrame, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
+    QStyledItemDelegate, QVBoxLayout,
 )
 
 from . import core
@@ -78,6 +78,15 @@ def set_linked_text(label, text):
     else:
         label.setTextFormat(Qt.PlainText)
         label.setText(text)
+
+
+# ------------------------------------------------------------------ 라벨, 기록, 버튼
+
+def named_label(name, text=""):
+    """QSS 선택자(objectName)를 붙인 한 줄 라벨."""
+    label = QLabel(text)
+    label.setObjectName(name)
+    return label
 
 
 def wrap_label(text, name=""):
@@ -163,6 +172,24 @@ def card(name="card"):
     return frame
 
 
+def progress_bar(name, height):
+    """글자 없는 얇은 진행 막대(0~1000). name은 QSS 선택자(objectName)다."""
+    bar = QProgressBar()
+    if name:
+        bar.setObjectName(name)
+    bar.setRange(0, 1000)
+    bar.setTextVisible(False)
+    bar.setFixedHeight(height)
+    return bar
+
+
+def dialog_button(button):
+    """대화상자 아래 버튼 줄의 버튼 모양: 손가락 커서와 최소 폭."""
+    button.setCursor(Qt.PointingHandCursor)
+    button.setMinimumWidth(104)
+    return button
+
+
 def style_buttons(box, ok_text, ok_kind="primary", cancel_text=None):
     ok = box.button(QDialogButtonBox.Ok)
     ok.setText(ok_text)
@@ -171,8 +198,7 @@ def style_buttons(box, ok_text, ok_kind="primary", cancel_text=None):
     if cancel:
         cancel.setText(cancel_text or t("common.stop"))
     for b in box.buttons():
-        b.setCursor(Qt.PointingHandCursor)
-        b.setMinimumWidth(104)
+        dialog_button(b)
     return ok
 
 
@@ -266,8 +292,7 @@ class NoticePanel(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(self.PAD + self.ICON + self.GAP, 14, 22, 16)
         lay.setSpacing(4)
-        self.title = QLabel()
-        self.title.setObjectName("noticeTitle")
+        self.title = named_label("noticeTitle")
         lay.addWidget(self.title)
         self.text = wrap_label("", "noticeText")
         self.text.setFont(ui_font(SIZE_LEAD))

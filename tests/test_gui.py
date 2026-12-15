@@ -14,8 +14,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget, QApplication, QDialogButtonBox
-    from app import build_options, gui, gui_theme, i18n, runner, toolchain
+    from PySide6.QtWidgets import (
+        QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel, QPushButton, QWidget,
+    )
+    from app import build_options, gui, gui_theme, gui_widgets, i18n, runner, toolchain
     from app.ui import Option
 except ImportError:  # PySide6가 없는 Python
     gui = None
@@ -134,7 +136,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual((dialog.combos["setup"].currentData(), dialog.combos["system-language"].currentData()),
                          ("normal", "ko-KR"))  # 기본: 설정 마법사 그대로, 한국어
         self.assertEqual(dialog.combos["hw-test"].currentData(), "exclude")  # 점검 앱은 기본으로 넣지 않는다
-        self.assertTrue(all(isinstance(c, gui.QComboBox) for c in dialog.combos.values()))
+        self.assertTrue(all(isinstance(c, QComboBox) for c in dialog.combos.values()))
         self.assertEqual([f.help for f in fields], [""] * len(fields))
         self.assertFalse(dialog.multis["keyboard-languages"].count.isVisibleTo(dialog))
         self.assertEqual([dialog.combos["play"].itemData(i) for i in range(2)], ["include", "exclude"])
@@ -191,7 +193,7 @@ class GuiTest(unittest.TestCase):
             combo = dialog.combos["screen"]
             combo.setCurrentIndex(combo.findData("off"))
             dialog.accept()
-            return gui.QDialog.Accepted
+            return QDialog.Accepted
         original = gui.OptionsDialog.exec
         gui.OptionsDialog.exec = fake_exec
         try:
@@ -242,14 +244,14 @@ class GuiTest(unittest.TestCase):
         w = self.window
         self.assertEqual(w.step_list.count(), len(gui.core.STEP_NAMES))
         w.on_steps({"setup": "done", "test": "failed", "unlock": "running"}, "unlock")
-        items = {w.step_list.item(i).data(gui.STEP_ROLE): w.step_list.item(i) for i in range(w.step_list.count())}
-        self.assertEqual(items["setup"].data(gui.STATE_ROLE), "done")
-        self.assertEqual(items["test"].data(gui.STATE_ROLE), "failed")
-        self.assertTrue(items["unlock"].data(gui.CURRENT_ROLE))
-        self.assertEqual(items["build"].data(gui.STATE_ROLE), "pending")
+        items = {w.step_list.item(i).data(gui_widgets.STEP_ROLE): w.step_list.item(i) for i in range(w.step_list.count())}
+        self.assertEqual(items["setup"].data(gui_widgets.STATE_ROLE), "done")
+        self.assertEqual(items["test"].data(gui_widgets.STATE_ROLE), "failed")
+        self.assertTrue(items["unlock"].data(gui_widgets.CURRENT_ROLE))
+        self.assertEqual(items["build"].data(gui_widgets.STATE_ROLE), "pending")
         self.assertEqual(w.pulse_timer.isActive(), gui_theme.motion_allowed())  # 진행 중 LED만 깜빡인다
         w.on_steps({}, "backup", idle=True)
-        self.assertEqual(items["backup"].data(gui.STATE_ROLE), "next")
+        self.assertEqual(items["backup"].data(gui_widgets.STATE_ROLE), "next")
         self.assertEqual(w.handle_remote("status", {})["steps"]["backup"], "next")
         self.assertFalse(w.pulse_timer.isActive())
 
@@ -331,11 +333,11 @@ class GuiTest(unittest.TestCase):
         base = tempfile.gettempdir()
         path = os.path.join(base, "npay-connect", "downloads", "gsi")
         temp = gui.t("main.temp_folder")
-        parts = gui.split_temp_paths(f"{path}에 받았어요.")
+        parts = gui_widgets.split_temp_paths(f"{path}에 받았어요.")
         self.assertEqual(parts, [(temp + path[len(base):], path), ("에 받았어요.", None)])
-        self.assertEqual(gui.shorten_temp_paths(f"'{base}'"), f"'{temp}'")
-        self.assertEqual(gui.split_temp_paths(base + "2/x"), [(base + "2/x", None)])  # 이름이 이어지면 다른 폴더
-        self.assertEqual(gui.split_temp_paths("/usr/bin"), [("/usr/bin", None)])
+        self.assertEqual(gui_widgets.shorten_temp_paths(f"'{base}'"), f"'{temp}'")
+        self.assertEqual(gui_widgets.split_temp_paths(base + "2/x"), [(base + "2/x", None)])  # 이름이 이어지면 다른 폴더
+        self.assertEqual(gui_widgets.split_temp_paths("/usr/bin"), [("/usr/bin", None)])
 
         w = self.window
         w.on_log(f"받는 곳: {path}", "say")
@@ -352,15 +354,15 @@ class GuiTest(unittest.TestCase):
             it += 1
         self.assertEqual(anchors, [path + "/x.7z"])
 
-        label = gui.wrap_label(f"{path}에 있어요")
-        self.assertEqual(label.textFormat(), gui.Qt.RichText)
+        label = gui_widgets.wrap_label(f"{path}에 있어요")
+        self.assertEqual(label.textFormat(), Qt.RichText)
         self.assertIn(f'href="{path}"', label.text())
         self.assertNotIn(base + "<", label.text())
-        with mock.patch.object(gui.QDesktopServices, "openUrl") as opened:
+        with mock.patch.object(gui_widgets.QDesktopServices, "openUrl") as opened:
             label.linkActivated.emit(path)
-            gui.open_folder(path + "/없는파일.7z")
+            gui_widgets.open_folder(path + "/없는파일.7z")
         self.assertEqual(opened.call_count, 2)
-        self.assertEqual(gui.wrap_label("그냥 글").textFormat(), gui.Qt.PlainText)
+        self.assertEqual(gui_widgets.wrap_label("그냥 글").textFormat(), Qt.PlainText)
 
     def test_work_bar_only_while_progress_is_known(self):
         """진행률을 아는 작업 동안만 전체 막대 아래 작업 막대가 보이고, 크기·속도·남은 시간을 쓴다."""
@@ -415,10 +417,10 @@ class GuiTest(unittest.TestCase):
     def test_one_action_button(self):
         """버튼은 '이전'과 '다음/멈춤' 둘이고(쉬면 '다음', 진행 중이면 '멈춤'), 단계 목록은 고를 수 없다(툴팁은 남는다)."""
         w = self.window
-        buttons = [b for b in w.main_page.findChildren(gui.QPushButton) if b.isVisibleTo(w.main_page)]
+        buttons = [b for b in w.main_page.findChildren(QPushButton) if b.isVisibleTo(w.main_page)]
         self.assertCountEqual(buttons, [w.back_button, w.action_button])
         self.assertEqual(w.action_button.objectName(), "primary")
-        self.assertEqual(w.step_list.selectionMode(), gui.QAbstractItemView.NoSelection)
+        self.assertEqual(w.step_list.selectionMode(), QAbstractItemView.NoSelection)
         w.step_list.setCurrentRow(2)
         self.assertEqual(w.step_list.selectedItems(), [])
         self.assertIn(gui.core.step_detail("dump"), w.step_list.item(2).toolTip())
@@ -642,11 +644,11 @@ class GuiTest(unittest.TestCase):
         dialog.show()
         self.app.processEvents()
         combos = list(dialog.combos.values())
-        self.assertTrue(all(isinstance(c, gui.Combo) for c in combos))
+        self.assertTrue(all(isinstance(c, gui_widgets.Combo) for c in combos))
         self.assertEqual(len({c.width() for c in combos}), 1)
         self.assertGreaterEqual(min(c.height() for c in combos), 40)
         for combo in combos:
-            label = next(lb for lb in dialog.findChildren(gui.QLabel) if lb.buddy() is combo)
+            label = next(lb for lb in dialog.findChildren(QLabel) if lb.buddy() is combo)
             self.assertLessEqual(abs(label.geometry().center().y() - combo.geometry().center().y()), 1)
         dialog.close()
 

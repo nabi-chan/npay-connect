@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import core, env, i18n
+from . import core, env, folders, i18n, runner
 from .i18n import t
 from .ui import UI, Abort, Cancelled
 
@@ -137,8 +137,8 @@ class TerminalUI(UI):
 
     def overall(self, fraction, step_index, elapsed, step_eta, total_eta):
         self._line(paint("36", t("cli.overall", bar=bar(fraction), percent=f"{fraction * 100:3.0f}",
-                                 index=step_index + 1, count=len(core.STEPS), elapsed=core.fmt_dur(elapsed),
-                                 step_eta=core.fmt_dur(step_eta), total_eta=core.fmt_dur(total_eta))))
+                                 index=step_index + 1, count=len(core.STEPS), elapsed=runner.fmt_dur(elapsed),
+                                 step_eta=runner.fmt_dur(step_eta), total_eta=runner.fmt_dur(total_eta))))
 
     def task_start(self, label, expect, kind):
         # 명령은 30초(오래 걸리면 60초)마다 한 줄씩, 파일 작업은 한 줄을 고쳐 쓰며 보여 준다.
@@ -147,7 +147,7 @@ class TerminalUI(UI):
         if kind == "command":
             text = t("cli.task_start", label=label)
             if expect:
-                text += t("cli.task_expect", duration=core.fmt_dur(expect))
+                text += t("cli.task_expect", duration=runner.fmt_dur(expect))
             self._line(paint("36", text))
 
     def task(self, label, fraction, elapsed, eta, detail):
@@ -155,18 +155,18 @@ class TerminalUI(UI):
         if not info:
             return
         if info["kind"] == "download":  # 파일 이름은 라벨, 뒤에는 속도와 남은 시간만
-            parts = [p for p in (detail, eta is not None and t("cli.task_eta", duration=core.fmt_dur(eta))) if p]
+            parts = [p for p in (detail, eta is not None and t("cli.task_eta", duration=runner.fmt_dur(eta))) if p]
             if fraction is not None:
                 parts.insert(0, bar(fraction, 10))
         else:
-            parts = [t("cli.task_elapsed", duration=core.fmt_dur(elapsed))]
+            parts = [t("cli.task_elapsed", duration=runner.fmt_dur(elapsed))]
         if fraction is not None and info["kind"] != "download":
             parts.insert(0, f"{bar(fraction, 10)} {fraction * 100:.0f}%")
         if info["kind"] != "download":
             if detail:
                 parts.append(detail)
             if eta is not None:
-                parts.append(t("cli.task_eta", duration=core.fmt_dur(eta)))
+                parts.append(t("cli.task_eta", duration=runner.fmt_dur(eta)))
         text = f"  ⏱ {label} · " + " · ".join(parts)
         now = time.monotonic()
         if info["kind"] in ("file", "download") and sys.stdout.isatty():
@@ -187,7 +187,7 @@ class TerminalUI(UI):
     def task_done(self, label, elapsed, ok):
         self.task_info.pop(label, None)
         key = "cli.task_done" if ok else "cli.task_done.failed"
-        self._line(paint("36" if ok else "31", t(key, label=label, duration=core.fmt_dur(elapsed))))
+        self._line(paint("36" if ok else "31", t(key, label=label, duration=runner.fmt_dur(elapsed))))
 
 
 # ------------------------------------------------------------------ 로컬 흐름
@@ -268,7 +268,7 @@ def run_local(command, args):
         print(t("cli.steps_hint"))
         flow.run_flow(start)
         if flow.uninstall_pending:
-            core.schedule_self_delete()  # 이 프로세스가 끝나면 프로그램 폴더를 지운다
+            folders.schedule_self_delete()  # 이 프로세스가 끝나면 프로그램 폴더를 지운다
         return 0
     except (Abort, Cancelled) as exc:
         print(paint("31", t("cli.aborted")) + (str(exc) or t("cli.stopped")), file=sys.stderr)

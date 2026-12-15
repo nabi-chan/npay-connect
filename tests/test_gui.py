@@ -15,7 +15,7 @@ try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QWidget, QApplication, QDialogButtonBox
-    from app import gui, i18n
+    from app import build_options, gui, i18n, runner, toolchain
     from app.ui import Option
 except ImportError:  # PySide6가 없는 Python
     gui = None
@@ -126,7 +126,7 @@ class GuiTest(unittest.TestCase):
 
     def test_options_dialog_has_no_help_text(self):
         """빌드 옵션은 드롭다운과 체크 목록만 두고 설명 줄은 두지 않는다."""
-        fields = gui.core.BUILD_OPTIONS()
+        fields = build_options.BUILD_OPTIONS()
         dialog = gui.OptionsDialog(self.window, "ROM", fields)
         self.assertEqual(sorted(dialog.combos), ["adb", "hw-test", "lineage", "play", "screen-timeout",
                                                  "setup", "system-language"])
@@ -178,7 +178,7 @@ class GuiTest(unittest.TestCase):
             self.assertEqual(image.pixelColor(14, 24).name(), tk[color].lower(), kind)
 
     def test_build_options_from_core(self):
-        fields = gui.core.BUILD_OPTIONS()
+        fields = build_options.BUILD_OPTIONS()
         dialog = gui.OptionsDialog(self.window, "ROM", fields)
         values = dialog.result_values()
         self.assertEqual(values, {f.key: f.default for f in fields})
@@ -309,12 +309,12 @@ class GuiTest(unittest.TestCase):
                 self.assertFalse(page.error.isHidden())  # 프로그램 폴더 안은 안 된다
                 self.assertIs(w.stack.currentWidget(), page)
                 page.folder.setText(str(Path(tmp.name) / "out"))
-                self.assertEqual(Path(page.tools.text()), gui.core._toolchain().TEMP)  # 지금 쓰는 도구 폴더
+                self.assertEqual(Path(page.tools.text()), toolchain.TEMP)  # 지금 쓰는 도구 폴더
                 page.tools.setText(str(gui.core.ROOT / "work" / "tools"))
                 page.start_button.click()
                 self.assertFalse(page.error.isHidden())  # 도구 폴더도 프로그램 폴더 안은 안 된다
                 page.tools.setText(str(Path(tmp.name) / "tools"))
-                with mock.patch.object(gui.core, "set_tools_dir") as set_tools:
+                with mock.patch.object(gui.folders, "set_tools_dir") as set_tools:
                     page.start_button.click()
                 set_tools.assert_called_once_with((Path(tmp.name) / "tools").resolve())
                 self.assertIs(w.stack.currentWidget(), w.main_page)
@@ -372,7 +372,7 @@ class GuiTest(unittest.TestCase):
         w.on_task("해시 계산", 0.25, 30, 90, "1.0 GB/4.0 GB · 32.0 MB/s")
         self.assertFalse(w.work_bar.isHidden())
         self.assertEqual(w.work_bar.value(), 250)
-        self.assertEqual(w.work_info.text(), "1.0 GB/4.0 GB · 32.0 MB/s · " + gui.t("main.task_remaining", duration=gui.core.fmt_dur(90)))
+        self.assertEqual(w.work_info.text(), "1.0 GB/4.0 GB · 32.0 MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(90)))
         w.on_task_done("해시 계산", 120, True)
         self.assertTrue(w.work_bar.isHidden())
         self.assertEqual(w.work_info.text(), "")
@@ -397,7 +397,7 @@ class GuiTest(unittest.TestCase):
         w.on_task("HeliBoard_4.2-release.apk", 0.5, 3, 80, "1.2MB/s")
         self.assertEqual(w.task_label.text(), "HeliBoard_4.2-release.apk")
         self.assertEqual(w.task_info.text(),
-                         "1.2MB/s · " + gui.t("main.task_remaining", duration=gui.core.fmt_dur(80)))
+                         "1.2MB/s · " + gui.t("main.task_remaining", duration=runner.fmt_dur(80)))
 
     def test_stop_disabled_while_writing(self):
         w = self.window
@@ -638,7 +638,7 @@ class GuiTest(unittest.TestCase):
 
     def test_options_labels_line_up_with_dropdowns(self):
         """드롭다운은 같은 폭이고, 라벨은 드롭다운의 세로 가운데에 있다."""
-        dialog = gui.OptionsDialog(self.window, "ROM", gui.core.BUILD_OPTIONS())
+        dialog = gui.OptionsDialog(self.window, "ROM", build_options.BUILD_OPTIONS())
         dialog.show()
         self.app.processEvents()
         combos = list(dialog.combos.values())

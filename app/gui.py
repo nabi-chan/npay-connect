@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QSizePolicy, QStackedWidget, QStyle, QStyleFactory, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
-from . import core, env, session
+from . import core, env, folders, runner, session, toolchain
 from .i18n import LANGUAGES, language, set_language, t
 from .ui import UI, Abort, Cancelled
 
@@ -1288,7 +1288,7 @@ class StartPage(QWidget):
         lay.addWidget(self.folder_label)
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.folder = QLineEdit(core.State(core.STATE_PATH).get("output_dir") or core.default_output_dir())
+        self.folder = QLineEdit(core.State(core.STATE_PATH).get("output_dir") or folders.default_output_dir())
         self.folder.setMinimumHeight(40)
         row.addWidget(self.folder, 1)
         self.browse = make_button("")
@@ -1303,7 +1303,7 @@ class StartPage(QWidget):
         lay.addWidget(self.tools_label)
         tools_row = QHBoxLayout()
         tools_row.setSpacing(8)
-        self.tools = QLineEdit(str(core._toolchain().TEMP))
+        self.tools = QLineEdit(str(toolchain.TEMP))
         self.tools.setMinimumHeight(40)
         self.tools.setEnabled(not os.environ.get("NPAY_TEMP"))
         tools_row.addWidget(self.tools, 1)
@@ -1364,19 +1364,19 @@ class StartPage(QWidget):
 
     def accept(self):
         try:
-            picked = core.check_output_dir(self.folder.text())
-            tools = None if os.environ.get("NPAY_TEMP") else core.check_tools_dir(self.tools.text())
+            picked = folders.check_output_dir(self.folder.text())
+            tools = None if os.environ.get("NPAY_TEMP") else folders.check_tools_dir(self.tools.text())
         except core.Abort as exc:
             self.error.setText(str(exc))
             self.error.show()
             return
         self.error.hide()
         # 지금 쓰는 폴더 그대로면 건드리지 않는다(기억만 해 둔 위치를 '고른 폴더'로 바꾸지 않게).
-        current = core._toolchain()
+        current = toolchain
         if not os.environ.get("NPAY_TEMP"):
             target = (tools or current.default_temp_root()).resolve()
             if target != current.TEMP.resolve() or (tools is None and current.CHOSEN):
-                core.set_tools_dir(tools)
+                folders.set_tools_dir(tools)
         set_language(language(), persist=True)
         core.State(core.STATE_PATH).set("output_dir", str(picked))  # 체크포인트 파일이 생겨 다음부터는 바로 본 화면이다
         self.window.show_main()
@@ -2071,7 +2071,7 @@ class MainWindow(QMainWindow):
         self.download_info = ""
         self.task_label.setText(label)
         self.task_info.setToolTip("")
-        info = t("main.task_expect", duration=core.fmt_dur(expect)) if expect else ""
+        info = t("main.task_expect", duration=runner.fmt_dur(expect)) if expect else ""
         self._update_snapshot(task={"label": label, "fraction": None, "info": info})
         self._update_progress()
 
@@ -2079,14 +2079,14 @@ class MainWindow(QMainWindow):
         if label != self.current_task:
             self.on_task_start(label, 0, "")
         self.task_fraction = fraction
-        remaining = eta is not None and t("main.task_remaining", duration=core.fmt_dur(eta))
+        remaining = eta is not None and t("main.task_remaining", duration=runner.fmt_dur(eta))
         if getattr(self, "current_kind", "") == "download":
             # 다운로드: 파일 이름은 왼쪽 라벨, 오른쪽에는 속도와 남은 시간만.
             self.download_info = " · ".join(p for p in (detail, remaining) if p)
             self._update_snapshot(task={"label": label, "fraction": fraction, "info": self.download_info})
         else:
             # 창에는 퍼센트만 둔다. 작업의 진행률·경과·남은 시간은 툴팁과 세션 status에 싣는다.
-            parts = [t("main.task_elapsed", duration=core.fmt_dur(elapsed))]
+            parts = [t("main.task_elapsed", duration=runner.fmt_dur(elapsed))]
             if fraction is not None:
                 parts.insert(0, f"{fraction * 100:.1f}%")
             if detail:
@@ -2104,7 +2104,7 @@ class MainWindow(QMainWindow):
 
     def on_task_done(self, label, elapsed, ok):
         self.hide_work()
-        info = t("main.task_finished" if ok else "main.task_finished.failed", duration=core.fmt_dur(elapsed))
+        info = t("main.task_finished" if ok else "main.task_finished.failed", duration=runner.fmt_dur(elapsed))
         self.current_task = None
         self.task_fraction = None
         self.download_info = ""
@@ -2235,7 +2235,7 @@ def main():
             log_failure("session")
             window.on_log(t("main.session_unavailable", error=exc), "warn")
         app.aboutToQuit.connect(window.stop_server)
-        app.aboutToQuit.connect(lambda: window.uninstall_on_exit and core.schedule_self_delete())
+        app.aboutToQuit.connect(lambda: window.uninstall_on_exit and folders.schedule_self_delete())
         # kill(SIGTERM)이나 Ctrl-C로 끝나도 세션 파일을 지우도록 Qt 이벤트 루프를 빠져나가게 한다.
         # Python 신호 처리기는 이벤트 루프가 Python 코드로 돌아올 때만 불리므로 타이머로 깨운다.
         import signal

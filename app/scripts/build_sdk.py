@@ -60,11 +60,8 @@ def default_android_jar():
     return None
 
 
-def build(kotlinc, android_jar, out):
-    ver = version()
-    out.mkdir(parents=True, exist_ok=True)
-    jar = out / f"{TITLE}-{ver}.jar"
-    sources = out / f"{TITLE}-{ver}-sources.jar"
+def compile_classes(kotlinc, android_jar):
+    """kotlinc로 컴파일한 jar의 항목 [(경로, 바이트)]. 폴더와 kotlinc의 MANIFEST는 뺀다."""
     with tempfile.TemporaryDirectory() as tmp:
         compiled = Path(tmp) / "classes.jar"
         subprocess.run([str(kotlinc), "-jvm-target", "1.8", "-classpath", str(android_jar), str(SOURCES),
@@ -74,7 +71,15 @@ def build(kotlinc, android_jar, out):
                        if not n.endswith("/") and n != "META-INF/MANIFEST.MF"]
     if not any(n.endswith(".class") for n, _ in classes):
         raise ValueError(t("build_sdk.no_classes"))
-    write_jar(jar, classes, ver)
+    return classes
+
+
+def build(kotlinc, android_jar, out):
+    ver = version()
+    out.mkdir(parents=True, exist_ok=True)
+    jar = out / f"{TITLE}-{ver}.jar"
+    sources = out / f"{TITLE}-{ver}-sources.jar"
+    write_jar(jar, compile_classes(kotlinc, android_jar), ver)
     write_jar(sources, [(p.relative_to(SOURCES).as_posix(), p.read_bytes())
                         for p in SOURCES.rglob("*.kt")], ver)
     return jar, sources

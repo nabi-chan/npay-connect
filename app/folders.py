@@ -26,35 +26,35 @@ def default_output_dir():
     return str(documents / "npay-connect" if documents.is_dir() else Path.home() / "npay-connect-output")
 
 
-def check_output_dir(path):
-    """산출물·백업 폴더로 쓸 수 있는지 보고 만든다. 프로그램 폴더는 설치가 끝나면 지워지므로 그 안은 안 된다."""
-    text = str(path or "").strip()
-    if not text:
-        raise Abort(t("flow.output.empty"))
-    picked = Path(os.path.expanduser(text)).resolve()
+def _make_outside_program(picked, inside_key):
+    """picked 폴더를 만든다. 프로그램 폴더는 설치가 끝나면 지워지므로 그 안이면 inside_key 문구로 멈춘다."""
     if picked == ROOT or ROOT in picked.parents:
-        raise Abort(t("flow.output.inside_program", path=ROOT))
+        raise Abort(t(inside_key, path=ROOT))
     try:
         picked.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise Abort(t("flow.output.cannot_create", path=picked, error=exc)) from exc
     return picked
+
+
+def check_output_dir(path):
+    """산출물·백업 폴더로 쓸 수 있는지 보고 만든다. 프로그램 폴더는 설치가 끝나면 지워지므로 그 안은 안 된다."""
+    text = str(path or "").strip()
+    if not text:
+        raise Abort(t("flow.output.empty"))
+    return _make_outside_program(Path(os.path.expanduser(text)).resolve(), "flow.output.inside_program")
 
 
 def check_tools_dir(path):
     """도구·다운로드 폴더로 쓸 수 있는지 보고 만든다. 비우면 기본(OS 임시 폴더)이라 None을 돌려준다.
     프로그램 폴더는 설치가 끝나면 지워지므로 그 안은 안 된다."""
     text = str(path or "").strip()
-    if not text or Path(os.path.expanduser(text)).resolve() == _tc.default_temp_root().resolve():
+    if not text:
         return None
     picked = Path(os.path.expanduser(text)).resolve()
-    if picked == ROOT or ROOT in picked.parents:
-        raise Abort(t("flow.tools.inside_program", path=ROOT))
-    try:
-        picked.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise Abort(t("flow.output.cannot_create", path=picked, error=exc)) from exc
-    return picked
+    if picked == _tc.default_temp_root().resolve():
+        return None
+    return _make_outside_program(picked, "flow.tools.inside_program")
 
 
 def set_tools_dir(path):

@@ -96,13 +96,7 @@ class SetupTools:
             if not self.ui.ask(t("setup.cxx.ask_windows", name=f"llvm-mingw {art.version}"), True):
                 return False
             self.need_space(_tc.DIR, 1, t("setup.cxx.purpose"))
-            archive_path = self.fetch_artifact(art)
-            self.ui.say(t("setup.toolchain.extracting", name=art.name, version=art.version))
-            try:
-                _tc.extract(art.name, archive_path)
-            except (OSError, ValueError, zipfile.BadZipFile) as exc:
-                raise Abort(t("setup.toolchain.extract_failed", name=art.name, error=exc)) from exc
-            archive_path.unlink(missing_ok=True)
+            self.fetch_and_extract(art)
         env.refresh()
         return env.runs("c++", "--version")
 
@@ -115,6 +109,16 @@ class SetupTools:
         self.download(art.url, dest,
                       sha256=art.sha256)
         return dest
+
+    def fetch_and_extract(self, art):
+        """toolchain.lock의 도구를 받아 도구 폴더의 toolchain에 풀고, 받은 압축본은 지운다. 풀다 실패하면 멈춘다."""
+        archive_path = self.fetch_artifact(art)
+        self.ui.say(t("setup.toolchain.extracting", name=art.name, version=art.version))
+        try:
+            _tc.extract(art.name, archive_path)
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            raise Abort(t("setup.toolchain.extract_failed", name=art.name, error=exc)) from exc
+        archive_path.unlink(missing_ok=True)
 
     def install_toolchain(self):
         """JDK, Kotlin, platform-tools 등을 도구 폴더의 toolchain에 받는다. Python 3.12는 보통 실행기가 받지만,
@@ -136,13 +140,7 @@ class SetupTools:
             return False
         self.need_space(_tc.DIR, 2, t("setup.toolchain.purpose"))
         for art in arts:
-            archive_path = self.fetch_artifact(art)
-            self.ui.say(t("setup.toolchain.extracting", name=art.name, version=art.version))
-            try:
-                _tc.extract(art.name, archive_path)
-            except (OSError, ValueError, zipfile.BadZipFile) as exc:
-                raise Abort(t("setup.toolchain.extract_failed", name=art.name, error=exc)) from exc
-            archive_path.unlink(missing_ok=True)
+            self.fetch_and_extract(art)
         env.refresh()
         return not _tc.missing()
 

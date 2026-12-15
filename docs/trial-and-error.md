@@ -233,6 +233,13 @@ crash(0)는 지금까지 9번 보냈고 BROM 6번, Preloader 복귀 3번이에�
 
 리더 수정 전에 만든 VANILLA판(`out/npay`)과 그 베이스 `.7z`는 2026-12-09에 지웠어요. 다시 만들려면 릴리스에서 VANILLA 아카이브를 받아야 해요. 기기에 설치된 GAPPS판 빌드(`out/npay-gapps`)와 베이스 `.7z`도 2026-12-13에 지웠어요. 지우기 전에 같은 입력으로 두 번 다시 빌드해, 넣은 파일의 해시와 이미지 크기가 위 표의 빌드와 같은 것을 확인했어요. 표의 `system.img` 해시는 기록으로만 남아요.
 
+### 23.2를 기본 버전으로 (2026-12-15)
+
+- **결정**: 사용자가 LineageOS 23.2(Android 16, 20260524판)를 정식 버전으로 하고 설치 도우미의 기본 버전을 23.2로 정했어요. 22.2(Android 15, 20260105판)는 이전 버전으로 남겨서 고를 수 있어요.
+- **근거**: 2026-12-14~15에 23.2 GAPPS를 실기기에 `install`·`update`로 올려 부팅, USB ADB, 부팅 스크립트 네 개를 확인했어요([23.2에서 root 부팅 스크립트가 막힌 일](#232에서-root-부팅-스크립트가-막힌-일-2026-12-14), [Android가 뜬 뒤](#android가-뜬-뒤)).
+- **바뀐 것**: 창·CLI의 버전 기본값(`LINEAGE_DEFAULT`)이 23.2예요. 기본 빌드 이름은 23.2면 `npay-gapps`, 22.2면 `npay-gapps-22.2`처럼 버전을 붙여요. `--lineage`가 생기기 전의 빌드 manifest와 체크포인트에는 버전이 없어서, 이런 것은 그때 유일했던 22.2로 읽어요(`LINEAGE_LEGACY`).
+- **그대로인 것**: 22.2와 23.2는 플랫폼 서명 키가 달라, 버전을 바꿀 때는 `update`가 아니라 `install`(userdata 포맷)이에요. 빌드 manifest의 `profile` 값(`npay-nc1-kis-p10006-lineage-22.2`)은 `install_rom.py`가 설치 때 대조하는 식별자라, 바꾸면 이미 만든 빌드를 설치할 수 없어서 그대로 뒀어요. 버전은 `options.lineage`와 `variant`로 구분해요.
+
 ### 더 새 보안 패치 조사
 
 보안 패치 시험용으로 Android 15의 더 새 빌드를 찾았어요. 설치된 20260105판의 system 보안 패치는 2025-12-01이고 같은 배포처의 그 뒤 릴리스는 모두 LineageOS 23.x(Android 16)예요. 다른 배포처에서 [ods-releases의 `lineage-22.2-20261207-UNOFFICIAL-arm64-gsi`](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261207-UNOFFICIAL-arm64-gsi)를 찾았어요.

@@ -21,7 +21,7 @@
   "build_rom.help.ime_apk": "시스템 앱으로 넣을 HeliBoard 4.2 릴리스 APK",
   "build_rom.help.keyboard_languages": "켜 둘 키보드 언어 코드, 쉼표로 구분. 첫 번째가 처음 쓸 배열이에요 (기본 {default}). 코드는 app/scripts/keyboard_languages.json에 있어요. --ime-apk가 있을 때만 써요",
   "build_rom.help.kotlinc": "Kotlin 2.1.21 컴파일러",
-  "build_rom.help.lineage": "LineageOS 버전(22.2: Android 15, 23.2: Android 16 실험판). 생략하면 베이스 이미지로 정해요",
+  "build_rom.help.lineage": "LineageOS 버전(23.2: Android 16, 22.2: Android 15). 생략하면 베이스 이미지로 정해요",
   "build_rom.help.ndk": "Android NDK r27c 폴더",
   "build_rom.help.options": "빌드 옵션. 설치나 update 뒤 첫 부팅에 적용해요",
   "build_rom.help.out": "결과를 둘 새 폴더",

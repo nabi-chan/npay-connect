@@ -6,11 +6,11 @@ This guide is for people who are new to this repository. It covers what the proj
 
 ## What this project does
 
-It unlocks a locked Npay Connect payment terminal and installs a LineageOS 22.2 (Android 15) ROM with a card reader service, so the terminal can be used like an ordinary Android device. Apps can drive the card reader and LEDs through a Kotlin SDK.
+It unlocks a locked Npay Connect payment terminal and installs a LineageOS 23.2 (Android 16) ROM with a card reader service, so the terminal can be used like an ordinary Android device. Apps can drive the card reader and LEDs through a Kotlin SDK.
 
 | Item | Stock | After |
 | --- | --- | --- |
-| Operating system | Vendor Android with the stock payment apps | A LineageOS 22.2 GSI (Android 15) with this repository's additions |
+| Operating system | Vendor Android with the stock payment apps | A LineageOS 23.2 GSI (Android 16) with this repository's additions |
 | Card reader and LEDs | Used only by the stock payment apps | A reader service, the Kotlin SDK (`npay-hardware-sdk.jar`), and the `npay-hw` shell diagnostic |
 | Bootloader | Locked (`unlocked=no`, `secure=yes`) | Unlocked (`unlocked=yes`, `secure=no`), and it stays that way |
 | Google apps | None | Play Store and Google Play services, depending on the build option |
@@ -95,7 +95,7 @@ This terminal's Preloader enforces a DA signature check, so a DA cannot be loade
 
 ### GSI and system.img
 
-A **GSI** (Generic System Image) is a generic system image built to boot on many devices. It keeps the device's own kernel and vendor and replaces only system, so a new Android can be installed without kernel sources for this board. This project starts from a LineageOS 22.2 GSI (raw EXT4, 20260105 release) known to boot on this board, and adds the reader service, SELinux rules, the SDK, the defaults scripts, and a keyboard to produce a new `system.img`. The sources of the added files are in the repository's `templates/` folder. Files ending in `.j2` (the defaults scripts, keyboard settings, init config, and SELinux rules) are rendered with Jinja2 at build time to fill in the build option values. It repackages a third-party GSI; LineageOS does not officially support this device.
+A **GSI** (Generic System Image) is a generic system image built to boot on many devices. It keeps the device's own kernel and vendor and replaces only system, so a new Android can be installed without kernel sources for this board. This project starts from a LineageOS 23.2 GSI (raw EXT4, 20260524 release); the previous 22.2 (20260105 release) can also be picked. Both are known to boot on this board. It adds the reader service, SELinux rules, the SDK, the defaults scripts, and a keyboard to produce a new `system.img`. The sources of the added files are in the repository's `templates/` folder. Files ending in `.j2` (the defaults scripts, keyboard settings, init config, and SELinux rules) are rendered with Jinja2 at build time to fill in the build option values. It repackages a third-party GSI; LineageOS does not officially support this device.
 
 The image is edited in pure Python by `app/scripts/ext4img.py`, so both macOS and Windows can build without mounting or root. The same inputs produce the same image.
 
@@ -276,7 +276,7 @@ The language is saved in `work/settings.json`, and the window has no place to ch
   4. Keep USB-C connected and wait for the device to finish booting.
   5. If the build turns ADB on, verification runs over USB by itself after boot. If the build predates wired ADB and does not show up over USB, you are asked for the device IP (leave it empty to skip and get the command to run later). With the ADB option "First boot after install only", verify **before restarting the device**.
 - A build with ADB off (the default) skips the automatic verification and shows the command to run after you turn on USB debugging in the device's Developer options.
-- Verification checks boot completion, slot A, Android 15 / API 35 / arm64, the LineageOS release, the reader service, SELinux enforcing, and (for GAPPS) the Google packages, and queries the card reader module's identity (`npay-hw identity`).
+- Verification checks boot completion, slot A, the Android version and API (16 / 36 for 23.2, 15 / 35 for 22.2), arm64, the LineageOS release, the reader service, SELinux enforcing, and (for GAPPS) the Google packages, and queries the card reader module's identity (`npay-hw identity`).
 
 When all steps are done, it asks one by one whether to delete the session folder unpacked from a zip, the session folder when a zip exists, and older builds other than the one installed.
 
@@ -288,7 +288,7 @@ For a one-line install, closing the window afterwards deletes the whole program 
 
 | Option | Values | Default | How to choose |
 | --- | --- | --- | --- |
-| LineageOS version | 22.2 (Android 15, verified) / 23.2 (Android 16, experimental) | 22.2 | 22.2 is the version verified on the device. 23.2 is the Android 16 GSI from the same source; only the build conditions (SELinux policy, Google app paths, supported vendor range) were checked by comparing images, and it has not run on a device yet. The base list only shows releases of the chosen version, and a base of another version stops the build. 22.2 and 23.2 are signed with different keys, so switching between them cannot use `update`; install with `install` (erases data). |
+| LineageOS version | 23.2 (Android 16) / 22.2 (Android 15, previous) | 23.2 | 23.2 is the default version. 22.2 is the previous Android 15 GSI from the same source; pick it to update a device that already runs 22.2 without wiping data. The base list only shows releases of the chosen version, and a base of another version stops the build. 22.2 and 23.2 are signed with different keys, so switching between them cannot use `update`; install with `install` (erases data). |
 | Play services | GAPPS (included) / VANILLA (not included) | GAPPS | Include if you need the Play Store and Google Play services. The base GSI must be the matching release (GAPPS/VANILLA); otherwise the build stops. Google sign-in and Play Protect certification status have not been checked yet. |
 | Keyboard languages | Any of the 107 languages HeliBoard 4.2 supports | Korean, English (US) | The first one in list order is the layout active at first. If you pick none, HeliBoard is not added and the AOSP keyboard, which has no Korean, remains. |
 | Screen timeout | Default / 1 minute / 10 minutes / 15 minutes / 30 minutes / 1 hour / 6 hours / Never | Never | Never keeps an always-on terminal's screen on. Default is the Android default (1 minute). |

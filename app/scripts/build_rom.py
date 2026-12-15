@@ -47,7 +47,7 @@ class Reference:
     size: int
     sha256: str
     lineage_version: str
-    # 22.2(Android 15)와 23.2(Android 16)는 이 값들이 다르다. 23.2는 기기에서 아직 검증하지 않은 실험판이다.
+    # 22.2(Android 15)와 23.2(Android 16)는 이 값들이 다르다. 기본값은 22.2 베이스의 값이고, 23.2 베이스는 아래에서 덮어쓴다.
     lineage: str = "22.2"  # --lineage 값
     sdk: str = "35"  # ro.build.version.sdk
     release: str = "15"  # ro.build.version.release

@@ -7,15 +7,17 @@ from .ui import Option
 
 IME_URL = "https://github.com/Helium314/HeliBoard/releases/download/v4.2/HeliBoard_4.2-release.apk"
 KEYBOARD_LANGUAGES = SCRIPTS / "keyboard_languages.json"
-# 베이스 GSI 배포판(misterztr-gsi). 버전은 빌드 옵션 --lineage로 고른다. 23.2(Android 16)는 기기 검증 전 실험판이다.
+# 베이스 GSI 배포판(misterztr-gsi). 버전은 빌드 옵션 --lineage로 고른다. 기본은 23.2(Android 16)이고 22.2(Android 15)도 고를 수 있다.
 GSI_URL = "https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/{folder}/{name}.7z/download"
 GSI_RELEASES = {
-    "22.2": {"folder": "Android%2015", "GAPPS": "LineageOS-22.2-20260105-GAPPS-EXT4-GSI",
-             "VANILLA": "LineageOS-22.2-20260105-VANILLA-EXT4-GSI"},
     "23.2": {"folder": "Android%2016", "GAPPS": "LineageOS-23.2-20260524-GAPPS-EXT4-GSI",
              "VANILLA": "LineageOS-23.2-20260524-VANILLA-EXT4-GSI"},
+    "22.2": {"folder": "Android%2015", "GAPPS": "LineageOS-22.2-20260105-GAPPS-EXT4-GSI",
+             "VANILLA": "LineageOS-22.2-20260105-VANILLA-EXT4-GSI"},
 }
-LINEAGE_DEFAULT = "22.2"
+LINEAGE_DEFAULT = "23.2"
+# --lineage가 생기기 전의 빌드 manifest와 체크포인트에는 버전이 없다. 그때는 22.2만 있었다.
+LINEAGE_LEGACY = "22.2"
 DEFAULT_KEYBOARD = ["ko", "en"]
 FALLBACK_LANGUAGES = [{"code": "ko", "name": {"ko": "한국어", "en": "Korean"}},
                       {"code": "en", "name": {"ko": "영어", "en": "English"}}]
@@ -49,7 +51,7 @@ SCREEN_TIMEOUTS = {"default": "default", "1m": "min_1", "10m": "min_10", "15m": 
 
 def release_lineage(manifest):
     """빌드 manifest의 LineageOS 버전. --lineage가 생기기 전 빌드는 모두 22.2다."""
-    return str((manifest.get("options") or {}).get("lineage") or LINEAGE_DEFAULT)
+    return str((manifest.get("options") or {}).get("lineage") or LINEAGE_LEGACY)
 
 
 def BUILD_OPTIONS(saved=None):

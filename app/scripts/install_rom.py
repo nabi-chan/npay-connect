@@ -293,7 +293,7 @@ def verify_boot(serial, release=None):
         missing = sorted(GOOGLE_PACKAGES.keys() - enabled)
         require(not missing, t("install_rom.verify.google_missing", packages=", ".join(missing)))
         print(t("install_rom.verify.google_ok", packages=", ".join(GOOGLE_PACKAGES)))
-    print(t("install_rom.verify.ok"))
+    print(t("install_rom.verify.ok", release=REFERENCES[variant].release, sdk=REFERENCES[variant].sdk))
 
 
 def main():

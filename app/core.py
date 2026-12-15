@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 
 from . import archive, env, folders
-from .build_options import BUILD_OPTIONS, GSI_RELEASES, GSI_URL, IME_URL, LINEAGE_DEFAULT, release_lineage
+from .build_options import BUILD_OPTIONS, GSI_RELEASES, GSI_URL, IME_URL, LINEAGE_DEFAULT, LINEAGE_LEGACY, release_lineage
 from .folders import check_output_dir, default_output_dir
 from .i18n import t
 from .runner import IS_WIN, Progress, Runner, fmt_bytes, fmt_dur, quiet_run
@@ -629,7 +629,7 @@ class Flow(Runner, SetupTools):
 
     def ask_build_name(self, play, lineage=LINEAGE_DEFAULT):
         """빌드 폴더 이름(목록에 보이는 제목). 영문·숫자·. _ -만 받는다(경로에 한글이 있으면 일부 도구가 파일을 못 찾는다).
-        이미 있는 이름은 다시 묻는다. 기본 버전(22.2)이 아니면 기본 이름에 버전을 붙인다."""
+        이미 있는 이름은 다시 묻는다. 기본 버전(23.2)이 아니면 기본 이름에 버전을 붙인다."""
         base = ("npay-gapps" if play == "include" else "npay-vanilla") + ("" if lineage == LINEAGE_DEFAULT else f"-{lineage}")
         default = base if not (self.out_root() / base).exists() else base + time.strftime("-%Y%m%d-%H%M")
         while True:
@@ -730,7 +730,7 @@ class Flow(Runner, SetupTools):
                 return
         tc = self.build_tools()
         opts = self.ask_build_options()
-        lineage = opts.get("lineage", LINEAGE_DEFAULT)
+        lineage = opts.get("lineage", LINEAGE_LEGACY)  # 옛 체크포인트의 옵션에는 버전이 없다
         base, extracted = self.pick_base(opts["play"], lineage)
         langs = opts["keyboard-languages"]
         ime = self.pick_ime(langs)

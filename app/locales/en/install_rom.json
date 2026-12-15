@@ -38,7 +38,7 @@
   "install_rom.verify.selinux": "SELinux is not enforcing.",
   "install_rom.verify.google_missing": "Missing or disabled Google system packages: {packages}",
   "install_rom.verify.google_ok": "Verified enabled system packages: {packages}",
-  "install_rom.verify.ok": "Android 15, API 35, arm64, slot A, boot_completed, reader service and enforcing verified.",
+  "install_rom.verify.ok": "Android {release}, API {sdk}, arm64, slot A, boot_completed, reader service and enforcing verified.",
   "install_rom.help.description": "Installs a ROM to slot A of the Npay board, or restores stock, with Android platform-tools.",
   "install_rom.help.release": "Release directory (install default: out/npay)",
   "install_rom.help.confirm": "Confirmation: ERASE-USERDATA:<serial>, KEEP-USERDATA:<serial> or RESTORE-A:<serial>",

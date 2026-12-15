@@ -38,7 +38,7 @@
   "install_rom.verify.selinux": "SELinux가 enforcing이 아니에요.",
   "install_rom.verify.google_missing": "Google 시스템 패키지가 없거나 꺼져 있어요: {packages}",
   "install_rom.verify.google_ok": "켜진 시스템 패키지를 확인했어요: {packages}",
-  "install_rom.verify.ok": "Android 15, API 35, arm64, A 슬롯, 부팅 완료, 리더 서비스, enforcing을 확인했어요.",
+  "install_rom.verify.ok": "Android {release}, API {sdk}, arm64, A 슬롯, 부팅 완료, 리더 서비스, enforcing을 확인했어요.",
   "install_rom.help.description": "Android platform-tools로 Npay 단말의 A 슬롯에 ROM을 설치하거나 순정으로 되돌려요.",
   "install_rom.help.release": "빌드 폴더 (install 기본값: out/npay)",
   "install_rom.help.confirm": "확인 문자열: ERASE-USERDATA:<시리얼>, KEEP-USERDATA:<시리얼>, RESTORE-A:<시리얼>",

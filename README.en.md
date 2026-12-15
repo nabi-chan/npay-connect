@@ -1,6 +1,6 @@
 [한국어](README.md) · English
 
-# LineageOS 22.2 and a Kotlin SDK for Npay Connect
+# LineageOS 23.2 and a Kotlin SDK for Npay Connect
 
 ## Disclaimer
 
@@ -10,7 +10,7 @@
 
 ## About
 
-A toolkit for repurposing the **Npay Connect** payment terminal (`s1551_public_combo`, MediaTek MT6768/MT6769) as a regular Android device. It keeps the stock kernel and vendor HAL, puts a LineageOS 22.2 (Android 15) GSI on slot A, and adds a hardware service and Kotlin SDK for the card reader and LEDs.
+A toolkit for repurposing the **Npay Connect** payment terminal (`s1551_public_combo`, MediaTek MT6768/MT6769) as a regular Android device. It keeps the stock kernel and vendor HAL, puts a LineageOS 23.2 (Android 16) GSI on slot A, and adds a hardware service and Kotlin SDK for the card reader and LEDs.
 
 An installer guides you from backing up the stock state and unlocking the bootloader to building, installing and verifying the ROM, and you can resume where you stopped. It installs with one command and needs nothing else installed by hand.
 
@@ -80,7 +80,7 @@ Each step recognizes work that is already done and skips it. You cannot stop whi
 
 | Option | Choices | Default |
 | --- | --- | --- |
-| LineageOS version | 22.2 (Android 15, verified) / 23.2 (Android 16, experimental) | 22.2 |
+| LineageOS version | 23.2 (Android 16) / 22.2 (Android 15, previous) | 23.2 |
 | Play services | GAPPS (included) / VANILLA (not included) | GAPPS |
 | Keyboard languages | Any of the languages HeliBoard 4.2 supports. The first one in the list is active at first | Korean, English (US) |
 | Screen timeout | Default (Android default, 1 minute) / 1 minute / 10 minutes / 15 minutes / 30 minutes / 1 hour / 6 hours / Never | Never |
@@ -111,7 +111,7 @@ When the window is open, flow commands go to that session and the terminal never
 
 | Item | Status |
 | --- | --- |
-| Device | On 2026-12-09 one unit was unlocked and the Google services build was installed on slot A and booted (`verify-boot` passed: Android 15, enforcing, reader service running, three Google packages). The bootloader shows the Orange State warning |
+| Device | On 2026-12-09 one unit was unlocked and the 22.2 Google services build was installed on slot A and booted (`verify-boot` passed: Android 15, enforcing, reader service running, three Google packages). On 2026-12-14~15 the 23.2 Google services build was installed and boot, USB ADB and the boot scripts were checked. The bootloader shows the Orange State warning |
 | Card reader | `npay-hw identity` returns `NC1-KIS 0010`, and `NC1-KIC 0012` on the KICC unit. After `rf`, `ic` and `msr` without a card it returned to normal mode every time. **Reading real cards has not been tested yet** |
 | LEDs | MSR blue and IC green were confirmed |
 | macOS (arm64) | Launcher, installer window, CLI session, 148 host tests and a comparison build with the real GSI were verified. The device steps (unlock, install) have not been rerun on hardware with the new launcher |
@@ -182,7 +182,7 @@ Tool versions are pinned in `app/toolchain.lock` (URL and SHA-256) and Python pa
 Copyright (C) 2026 nabi-chan. The code and documentation in this repository are released under the [GNU GPL version 3 or later](LICENSE) (GPL-3.0-or-later). If you modify and redistribute it, you must publish the source under the same license. The third-party software below is under its own licenses.
 
 - [mtkclient](https://github.com/bkerler/mtkclient) (GPL-3.0): BROM and DA access, pinned by commit in `requirements.txt`.
-- [LineageOS GSI](https://github.com/MisterZtr/LineageOS_gsi/releases/tag/v2026.01.05-lineage22.2): the base image, downloaded at build time and not stored in this repository.
+- [LineageOS GSI](https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/) (MisterZtr): the base image. The default is 23.2 (Android 16); 22.2 (Android 15) can also be picked. Downloaded at build time and not stored in this repository.
 - [HeliBoard 4.2](https://github.com/Helium314/HeliBoard) (GPL-3.0): the keyboard, including Korean. The APK is downloaded at build time.
 - Windows WinUSB helper `wdi-simple.exe`: a [libwdi](https://github.com/pbatard/libwdi) 1.5.1 (LGPL-3.0) build from [pigeon-brain/naver-connect-tool](https://github.com/pigeon-brain/naver-connect-tool), downloaded by pinned commit and SHA-256. It has no Authenticode signature.
 - Windows support follows the USB modes and Preloader handling of [pigeon-brain/naver-connect-tool](https://github.com/pigeon-brain/naver-connect-tool).

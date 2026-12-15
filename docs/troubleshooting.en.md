@@ -295,7 +295,7 @@ To use a zip, pick it when asked for the session. It is unpacked into `sessions/
 
 ### `The image size does not match any known base image.` / `The image SHA-256 does not match any known base image.`
 
-- **Cause**: the build script only accepts bases it has checked by size and SHA-256: the LineageOS 22.2 20260105 GAPPS and VANILLA releases and the 20261207 GAPPS release from ods-releases. It is either a different GSI or a damaged download. The launcher's GSI download does not check the hash itself.
+- **Cause**: the build script only accepts bases it has checked by size and SHA-256: the LineageOS 23.2 20260524 GAPPS and VANILLA releases, the 22.2 20260105 GAPPS and VANILLA releases, and the 22.2 20261207 GAPPS release from ods-releases. It is either a different GSI or a damaged download. The launcher's GSI download does not check the hash itself.
 - **Fix**: choose the release download from the list. If an already downloaded `.7z` is damaged, delete it and the unpacked `.img` from `downloads/gsi/` in the temp work folder and download again.
 
 ### `--play include: this base is …. Choose a GAPPS base image.`

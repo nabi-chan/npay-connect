@@ -1,6 +1,6 @@
 한국어 · [English](README.en.md)
 
-# Npay Connect용 LineageOS 22.2와 Kotlin SDK
+# Npay Connect용 LineageOS 23.2와 Kotlin SDK
 
 ## 면책 조항
 
@@ -10,7 +10,7 @@
 
 ## 소개
 
-네이버페이 결제 단말 **Npay Connect**(`s1551_public_combo`, MediaTek MT6768/MT6769)를 일반 Android 기기로 다시 쓰는 도구예요. 순정 커널과 vendor HAL은 그대로 두고 A 슬롯에 LineageOS 22.2(Android 15) GSI를 올린 뒤 카드 리더·LED를 다루는 하드웨어 서비스와 Kotlin SDK를 넣어요.
+네이버페이 결제 단말 **Npay Connect**(`s1551_public_combo`, MediaTek MT6768/MT6769)를 일반 Android 기기로 다시 쓰는 도구예요. 순정 커널과 vendor HAL은 그대로 두고 A 슬롯에 LineageOS 23.2(Android 16) GSI를 올린 뒤 카드 리더·LED를 다루는 하드웨어 서비스와 Kotlin SDK를 넣어요.
 
 설치 도우미가 순정 상태 백업과 부트로더 언락부터 ROM 빌드, 설치, 부팅 검증까지 안내하고, 멈춘 곳에서 이어 할 수 있어요. 명령 한 줄로 설치하고 따로 깔 것은 없어요.
 
@@ -80,7 +80,7 @@ irm https://raw.githubusercontent.com/nabi-chan/npay-connect/main/NpayConnect.ps
 
 | 옵션 | 선택지 | 기본값 |
 | --- | --- | --- |
-| LineageOS 버전 | 22.2 (Android 15, 검증됨) / 23.2 (Android 16, 실험판) | 22.2 |
+| LineageOS 버전 | 23.2 (Android 16) / 22.2 (Android 15, 이전 버전) | 23.2 |
 | Play 서비스 | GAPPS (포함) / VANILLA (미포함) | GAPPS |
 | 키보드 언어 | HeliBoard 4.2가 지원하는 언어 중 여러 개. 목록에서 맨 앞 언어가 처음 켜져요 | 한국어, 영어(미국) |
 | 화면 꺼짐 시간 | 기본값(Android 기본 1분) / 1분 / 10분 / 15분 / 30분 / 1시간 / 6시간 / 없음 | 없음 |
@@ -111,7 +111,7 @@ $PY -m app.cli install_rom probe --serial "$SERIAL"   # app/scripts의 스크립
 
 | 항목 | 상태 |
 | --- | --- |
-| 실기기 | 2026-12-09에 한 대를 언락하고 Google 서비스판을 A 슬롯에 설치해 부팅을 확인했어요(`verify-boot` 통과, Android 15, enforcing, 리더 서비스 실행, Google 패키지 3개). 부팅 때 Orange State 경고가 떠요 |
+| 실기기 | 2026-12-09에 한 대를 언락하고 22.2 Google 서비스판을 A 슬롯에 설치해 부팅을 확인했어요(`verify-boot` 통과, Android 15, enforcing, 리더 서비스 실행, Google 패키지 3개). 2026-12-14~15에는 23.2 Google 서비스판을 설치해 부팅, USB ADB, 부팅 스크립트를 확인했어요. 부팅 때 Orange State 경고가 떠요 |
 | 카드 리더 | `npay-hw identity`가 `NC1-KIS 0010`을, KICC 기기에서는 `NC1-KIC 0012`를 돌려줘요. 카드 없이 돌린 `rf`·`ic`·`msr` 뒤에는 매번 정상 모드로 돌아왔어요. **실제 카드를 읽는 시험은 아직 안 했어요** |
 | LED | MSR 파랑, IC 초록 점등을 확인했어요 |
 | macOS (arm64) | 실행기, 설치 도우미, CLI 세션, 호스트 테스트 148개, 실제 GSI로 한 빌드 대조를 확인했어요. 기기 단계(언락·설치)는 지금 실행기로 실기기에서 다시 돌려 보지 않았어요 |
@@ -182,7 +182,7 @@ QT_QPA_PLATFORM=offscreen work/mtk-venv/bin/python -m unittest discover -s tests
 Copyright (C) 2026 nabi-chan. 이 저장소의 코드와 문서는 [GNU GPL 3.0 이후 버전](LICENSE)(GPL-3.0-or-later)으로 배포해요. 고쳐서 다시 배포할 때는 같은 라이선스로 소스를 함께 공개해야 해요. 아래 함께 쓰는 소프트웨어에는 각자의 라이선스가 적용돼요.
 
 - [mtkclient](https://github.com/bkerler/mtkclient)(GPL-3.0): BROM·DA 접근. `requirements.txt`에 커밋으로 고정해요.
-- [LineageOS GSI](https://github.com/MisterZtr/LineageOS_gsi/releases/tag/v2026.01.05-lineage22.2): 베이스 이미지예요. 저장소에 넣지 않고 빌드 때 받아요.
+- [LineageOS GSI](https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/) (MisterZtr): 베이스 이미지예요. 기본은 23.2(Android 16)이고 22.2(Android 15)도 고를 수 있어요. 저장소에 넣지 않고 빌드 때 받아요.
 - [HeliBoard 4.2](https://github.com/Helium314/HeliBoard)(GPL-3.0): 한국어를 포함한 키보드예요. APK는 빌드 때 받아요.
 - Windows WinUSB 도우미 `wdi-simple.exe`: [libwdi](https://github.com/pbatard/libwdi) 1.5.1(LGPL-3.0) 빌드로, [pigeon-brain/naver-connect-tool](https://github.com/pigeon-brain/naver-connect-tool)에 있는 것을 고정 커밋과 SHA-256으로 받아요. Authenticode 서명이 없어요.
 - Windows 지원은 [pigeon-brain/naver-connect-tool](https://github.com/pigeon-brain/naver-connect-tool)의 USB 모드와 Preloader 처리 방식을 참고했어요.

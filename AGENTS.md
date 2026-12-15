@@ -4,7 +4,7 @@
 
 ## 한눈에 보기
 
-Npay Connect 결제 단말(MediaTek MT6768/MT6769)을 순정 백업 → 부트로더 언락 → LineageOS 22.2 GSI 빌드·설치로 바꾸는 도구예요. 흐름 하나(`app/core.py`)를 창(`app/gui.py`)과 터미널(`app/cli.py`)이 같이 써요. 기기를 다루는 일은 `app/scripts/`의 독립 스크립트가 하고 흐름은 그 스크립트를 하위 프로세스로 불러요. 개발할 때는 저장소에서 `./NpayConnect.sh`(Windows `powershell -ExecutionPolicy Bypass -File NpayConnect.ps1`)로 실행해요. `.git`이 있는 폴더는 설치를 마쳐도 지우지 않아요.
+Npay Connect 결제 단말(MediaTek MT6768/MT6769)을 순정 백업 → 부트로더 언락 → LineageOS 23.2 GSI 빌드·설치로 바꾸는 도구예요. 흐름 하나(`app/core.py`)를 창(`app/gui.py`)과 터미널(`app/cli.py`)이 같이 써요. 기기를 다루는 일은 `app/scripts/`의 독립 스크립트가 하고 흐름은 그 스크립트를 하위 프로세스로 불러요. 개발할 때는 저장소에서 `./NpayConnect.sh`(Windows `powershell -ExecutionPolicy Bypass -File NpayConnect.ps1`)로 실행해요. `.git`이 있는 폴더는 설치를 마쳐도 지우지 않아요.
 
 ```
 NpayConnect.sh / NpayConnect.ps1  ──(Python·venv 준비, 창을 백그라운드로)──▶  app/gui.py ─┐
@@ -58,6 +58,7 @@ work/mtk-venv/bin/python -m app.cli  ──(창이 켜져 있으면 app/session.
 | `docs/how-it-works(.en).md` | 단계별 원리와 실행기 없이 손으로 하는 방법 |
 | `docs/troubleshooting(.en).md` | 증상 → 원인 → 해결 |
 | `docs/trial-and-error(.en).md` | 설계·검증 근거, 실패한 시도, 결정 기록. 결정이 바뀌면 여기에 남겨요 |
+| `docs/dcinside-guide.html`, `docs/dcinside-guide/` | LineageOS 23.2 기준 단계별 기술 정리(커뮤니티 게시용, 반말, 한국어만). 스타일은 태그 안에 적고, 그림은 SVG와 같은 번호의 PNG를 함께 둬요 |
 | `docs/screenshots/` | README용 창 스크린샷(가짜 데이터) |
 | `.agents/skills/` | 에이전트 작업 안내(스킬). `.claude/skills`가 이 폴더를 가리키는 심링크예요 |
 

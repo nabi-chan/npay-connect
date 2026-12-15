@@ -1,6 +1,6 @@
 ---
 name: npay-build-rom
-description: Npay Connect용 LineageOS 22.2 system.img를 빌드하거나 빌드 옵션(Play 서비스, 키보드 언어, 화면 꺼짐, ADB, 하드웨어 점검 앱, 시스템 언어, 초기 설정 건너뛰기)을 바꾸거나, 빌드 결과를 검증할 때 써요. app/scripts/build_rom.py, ext4img.py, build_sdk.py, build_hwtest.py, templates/ 폴더(Jinja 템플릿), sdk/src/hwtest(점검 앱)를 고칠 때도 써요.
+description: Npay Connect용 LineageOS 23.2(또는 22.2) system.img를 빌드하거나 빌드 옵션(Play 서비스, 키보드 언어, 화면 꺼짐, ADB, 하드웨어 점검 앱, 시스템 언어, 초기 설정 건너뛰기)을 바꾸거나, 빌드 결과를 검증할 때 써요. app/scripts/build_rom.py, ext4img.py, build_sdk.py, build_hwtest.py, templates/ 폴더(Jinja 템플릿), sdk/src/hwtest(점검 앱)를 고칠 때도 써요.
 ---
 
 # ROM 빌드
@@ -22,7 +22,7 @@ description: Npay Connect용 LineageOS 22.2 system.img를 빌드하거나 빌드
 
 | 인자 | 값 | 기본 |
 | --- | --- | --- |
-| `--lineage` | 22.2 / 23.2 (23.2는 Android 16 실험판. 버전별 mapping·버전 속성 파일·API는 `REFERENCES`에) | 베이스와 같은지만 확인 (창 기본 22.2) |
+| `--lineage` | 23.2 / 22.2 (23.2는 Android 16, 22.2는 Android 15. 버전별 mapping·버전 속성 파일·API는 `REFERENCES`에) | 베이스와 같은지만 확인 (창 기본 23.2) |
 | `--play` | include / exclude | 베이스 종류와 같은지만 확인 (GAPPS / VANILLA) |
 | `--keyboard-languages` | `app/scripts/keyboard_languages.json`의 코드, 쉼표 목록. 첫 번째가 처음 배열 | `ko,en-US` (`--ime-apk`가 있을 때만) |
 | `--screen-timeout` | default / 1m / 10m / 15m / 30m / 1h / 6h / never (`default`는 Android 기본 1분) | never |

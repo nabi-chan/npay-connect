@@ -6,11 +6,11 @@
 
 ## 이 프로젝트가 하는 일
 
-잠긴 Npay Connect 결제 단말을 언락하고, 카드 리더 서비스를 넣은 LineageOS 22.2(Android 15) ROM을 올려 일반 Android 기기처럼 쓰게 해요. 앱에서는 Kotlin SDK로 카드 리더와 LED를 다룰 수 있어요.
+잠긴 Npay Connect 결제 단말을 언락하고, 카드 리더 서비스를 넣은 LineageOS 23.2(Android 16) ROM을 올려 일반 Android 기기처럼 쓰게 해요. 앱에서는 Kotlin SDK로 카드 리더와 LED를 다룰 수 있어요.
 
 | 항목 | 순정 | 바꾼 뒤 |
 | --- | --- | --- |
-| 운영체제 | 제조사 Android와 순정 결제 앱 | LineageOS 22.2 GSI(Android 15)에 이 저장소의 구성을 얹은 것 |
+| 운영체제 | 제조사 Android와 순정 결제 앱 | LineageOS 23.2 GSI(Android 16)에 이 저장소의 구성을 얹은 것 |
 | 카드 리더·LED | 순정 결제 앱만 씀 | 리더 서비스와 Kotlin SDK(`npay-hardware-sdk.jar`), 셸 진단 도구 `npay-hw` |
 | 부트로더 | 잠김(`unlocked=no`, `secure=yes`) | 언락(`unlocked=yes`, `secure=no`)으로 계속 둬요 |
 | Google 앱 | 없음 | 빌드 옵션에 따라 Play 스토어, Google Play 서비스 포함 |
@@ -95,7 +95,7 @@ flowchart LR
 
 ### GSI와 system.img
 
-**GSI**(Generic System Image)는 여러 기기에서 부팅하도록 만든 범용 system 이미지예요. 커널과 vendor는 기기 것을 그대로 쓰고 system만 바꾸는 방식이라, 이 보드용 커널 소스 없이도 새 Android를 올릴 수 있어요. 이 프로젝트는 LineageOS 22.2 GSI(raw EXT4, 20260105판)를 베이스로 삼아요. 이 보드에서 부팅이 확인된 판이에요. 그 안에 리더 서비스, SELinux 규칙, SDK, 기본값 스크립트, 키보드를 넣어 새 `system.img`를 만들어요. 넣는 파일의 원본은 저장소의 `templates/`에 있어요. 이름이 `.j2`로 끝나는 것(기본값 스크립트, 키보드 설정, init 설정, SELinux 규칙)은 빌드할 때 Jinja2로 렌더링해서 빌드 옵션 값을 채워 넣어요. 제3자가 만든 GSI를 다시 묶은 것이고 LineageOS가 공식 지원하는 기기는 아니에요.
+**GSI**(Generic System Image)는 여러 기기에서 부팅하도록 만든 범용 system 이미지예요. 커널과 vendor는 기기 것을 그대로 쓰고 system만 바꾸는 방식이라, 이 보드용 커널 소스 없이도 새 Android를 올릴 수 있어요. 이 프로젝트는 LineageOS 23.2 GSI(raw EXT4, 20260524판)를 베이스로 삼아요. 이전 버전인 22.2(20260105판)도 고를 수 있어요. 둘 다 이 보드에서 부팅을 확인했어요. 그 안에 리더 서비스, SELinux 규칙, SDK, 기본값 스크립트, 키보드를 넣어 새 `system.img`를 만들어요. 넣는 파일의 원본은 저장소의 `templates/`에 있어요. 이름이 `.j2`로 끝나는 것(기본값 스크립트, 키보드 설정, init 설정, SELinux 규칙)은 빌드할 때 Jinja2로 렌더링해서 빌드 옵션 값을 채워 넣어요. 제3자가 만든 GSI를 다시 묶은 것이고 LineageOS가 공식 지원하는 기기는 아니에요.
 
 이미지 편집은 `app/scripts/ext4img.py`가 순수 Python으로 하니까 macOS, Windows 모두 마운트나 root 없이 빌드돼요. 같은 입력이면 같은 이미지가 나와요.
 
@@ -276,7 +276,7 @@ flowchart TD
   4. USB-C를 연결해 둔 채 기기가 부팅을 마칠 때까지 기다려요.
   5. ADB를 켜는 빌드면 부팅이 끝난 뒤 USB로 저절로 검증해요. 유선 ADB를 넣기 전 빌드라 USB로 안 잡히면 기기 IP를 물어요(비워 두면 건너뛰고 나중에 돌릴 명령을 알려 줘요). ADB 옵션이 '설치 뒤 첫 부팅에만'이면 **기기를 다시 켜기 전에** 검증하세요.
 - ADB가 꺼진 빌드(기본값)는 자동 검증을 건너뛰고, 기기의 개발자 옵션에서 USB 디버깅을 켠 뒤 돌릴 명령을 알려 줘요.
-- 검증은 부팅 완료, A 슬롯, Android 15·API 35·arm64, LineageOS 릴리스, 리더 서비스, SELinux enforcing, (GAPPS면) Google 패키지를 확인하고, 카드 리더 모듈의 신원(`npay-hw identity`)을 조회해요.
+- 검증은 부팅 완료, A 슬롯, Android 버전·API(23.2는 16·36, 22.2는 15·35)·arm64, LineageOS 릴리스, 리더 서비스, SELinux enforcing, (GAPPS면) Google 패키지를 확인하고, 카드 리더 모듈의 신원(`npay-hw identity`)을 조회해요.
 
 모든 단계가 끝나면 남은 파일을 지울지 하나씩 물어요. 대상은 zip에서 푼 세션 폴더, zip이 있는 세션 폴더, 설치한 것 외의 이전 빌드예요.
 
@@ -288,7 +288,7 @@ flowchart TD
 
 | 옵션 | 고를 수 있는 값 | 기본 | 고르는 법 |
 | --- | --- | --- | --- |
-| LineageOS 버전 | 22.2 (Android 15, 검증됨) / 23.2 (Android 16, 실험판) | 22.2 | 22.2가 기기에서 검증된 버전이에요. 23.2는 같은 배포처의 Android 16 GSI로, 이미지 비교로 빌드 조건(SELinux 정책, Google 앱 경로, vendor 호환 범위)만 확인했고 기기에서는 아직 돌려 보지 않았어요. 베이스 목록에는 고른 버전의 배포판만 보이고, 다른 버전 이미지를 주면 빌드가 멈춰요. 22.2와 23.2는 서명 키가 달라서 서로 바꿀 때는 `update`를 쓸 수 없고 `install`(데이터 지움)로 설치해요. |
+| LineageOS 버전 | 23.2 (Android 16) / 22.2 (Android 15, 이전 버전) | 23.2 | 23.2가 기본 버전이에요. 22.2는 같은 배포처의 이전 Android 15 GSI로, 이미 22.2를 쓰는 기기를 데이터를 지우지 않고 업데이트할 때 골라요. 베이스 목록에는 고른 버전의 배포판만 보이고, 다른 버전 이미지를 주면 빌드가 멈춰요. 22.2와 23.2는 서명 키가 달라서 서로 바꿀 때는 `update`를 쓸 수 없고 `install`(데이터 지움)로 설치해요. |
 | Play 서비스 | GAPPS (포함) / VANILLA (미포함) | GAPPS | Play 스토어와 Google Play 서비스가 필요하면 포함이에요. 베이스 GSI도 이 선택에 맞는 판(GAPPS/VANILLA)을 골라야 해요. 다른 판이면 빌드가 멈춰요. Google 계정 로그인과 Play Protect 인증 상태는 아직 확인하지 않았어요. |
 | 키보드 언어 | HeliBoard 4.2가 지원하는 107개 언어 중 여러 개 | 한국어, 영어(미국) | 목록 순서상 맨 앞에 있는 언어가 처음 켜질 배열이에요. 하나도 고르지 않으면 HeliBoard를 넣지 않고 한국어가 없는 AOSP 키보드가 남아요. |
 | 화면 꺼짐 시간 | 기본값 / 1분 / 10분 / 15분 / 30분 / 1시간 / 6시간 / 없음 | 없음 | 단말을 늘 켜 두는 용도면 없음이에요. 기본값은 Android 기본(1분)이에요. |

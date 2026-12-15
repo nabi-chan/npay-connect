@@ -423,12 +423,13 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(len(warnings), 3)  # 한글, 공백, 이미 있는 이름
         flow = self.flow([])
         self.assertEqual(flow.ask_build_name("exclude"), "npay-vanilla")  # 기본값
-        self.assertEqual(self.flow([]).ask_build_name("include", "23.2"), "npay-gapps-23.2")  # 실험판은 버전을 붙인다
+        self.assertEqual(self.flow([]).ask_build_name("include", "23.2"), "npay-gapps")
+        self.assertEqual(self.flow([]).ask_build_name("include", "22.2"), "npay-gapps-22.2")  # 기본(23.2)이 아니면 버전을 붙인다
 
     def test_lineage_option_and_base_list(self):
-        """LineageOS 버전은 기본 22.2이고 지난 값을 기억한다. 베이스 목록에는 고른 버전·판의 배포판만 보인다."""
-        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS()}["lineage"].default, "22.2")
-        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS({"lineage": "23.2"})}["lineage"].default, "23.2")
+        """LineageOS 버전은 기본 23.2이고 지난 값을 기억한다. 베이스 목록에는 고른 버전·판의 배포판만 보인다."""
+        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS()}["lineage"].default, "23.2")
+        self.assertEqual({f.key: f for f in build_options.BUILD_OPTIONS({"lineage": "22.2"})}["lineage"].default, "22.2")
         gsi = self.dir / "gsi"
         gsi.mkdir()
         for name in ("LineageOS-22.2-20260105-GAPPS-EXT4-GSI.img", "LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img",
@@ -601,9 +602,9 @@ class FlowTest(unittest.TestCase):
         self.assertNotIn("--battery-icon", pairs)
         self.assertEqual(pairs["--hw-test"], "exclude")  # 옛 체크포인트의 옵션에 없으면 넣지 않는다
         self.assertEqual(pairs["--ime-apk"], str(ime))
-        self.assertTrue(pairs["--out"].endswith("npay-vanilla"))
+        self.assertTrue(pairs["--out"].endswith("npay-vanilla-22.2"))
         self.assertTrue(pairs["--base"].endswith("base-exclude-22.2.img"))
-        self.assertEqual(pairs["--lineage"], "22.2")  # 옛 체크포인트의 옵션에 없으면 검증된 22.2
+        self.assertEqual(pairs["--lineage"], "22.2")  # 옛 체크포인트의 옵션에 없으면 그때 유일했던 22.2
 
     def test_build_without_keyboard_skips_ime(self):
         flow = self.flow([False])  # 새로 빌드할지 묻는 질문 없음 → HeliBoard 받기를 거절

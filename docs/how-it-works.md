@@ -1,6 +1,6 @@
 한국어 · [English](how-it-works.en.md)
 
-# Npay Connect에 LineageOS 22.2 올리기: 작동 원리와 손으로 하는 방법
+# Npay Connect에 LineageOS 23.2 올리기: 작동 원리와 손으로 하는 방법
 
 설치 도우미가 진행하는 7단계(의존성 설치 → 호스트 테스트 → 언락 전 백업 → 부트로더 언락 → 순정 백업 → ROM 빌드 → ROM 설치)의 원리와, 실행기 없이 손으로 하는 방법이에요. 설치 도우미로 진행한다면 [README](../README.md)의 빠른 시작만 따르면 돼요.
 
@@ -738,7 +738,7 @@ zip에서 다시 시작할 때는 설치 도우미가 세션 폴더 대신 zip�
 
 ### 원리
 
-[고정 릴리스](https://github.com/MisterZtr/LineageOS_gsi/releases/tag/v2026.01.05-lineage22.2)의 LineageOS 22.2 GSI(raw EXT4)를 출발점으로 삼아요. 빌드 옵션으로 같은 배포처의 23.2(Android 16, 실험판)를 고를 수도 있어요. Google 서비스판(GAPPS)과 기본판(VANILLA) 중 하나를 고르고, 커널과 vendor는 순정 것을 써요. system 이미지에 아래를 더해요.
+[MisterZtr 배포처](https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/)의 LineageOS 23.2 GSI(Android 16, raw EXT4, 20260524판)를 출발점으로 삼아요. 빌드 옵션으로 같은 배포처의 이전 버전 22.2(Android 15, [20260105판](https://github.com/MisterZtr/LineageOS_gsi/releases/tag/v2026.01.05-lineage22.2))를 고를 수도 있어요. Google 서비스판(GAPPS)과 기본판(VANILLA) 중 하나를 고르고, 커널과 vendor는 순정 것을 써요. system 이미지에 아래를 더해요.
 
 - **카드 리더 서비스(`npay-reader`)**: arm64 네이티브 서비스. UART로 리더 모듈과, sysfs로 LED와 통신해요. init이 시작하고 Android 앱은 LocalSocket으로 불러요.
 - **SELinux 규칙**: 서비스 전용 도메인, UART·LED 접근 규칙, LED sysfs 노드의 라벨. system 정책에 덧붙이고 정책 해시를 다시 계산해요. 해시가 바뀌면 init이 부팅 때 vendor 정책과 합쳐 다시 컴파일해요.
@@ -753,7 +753,7 @@ zip에서 다시 시작할 때는 설치 도우미가 세션 폴더 대신 zip�
 
 | 옵션 (`build_rom.py` 인자) | 값 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
-| `--lineage` | `22.2`, `23.2` | 베이스를 따름 | LineageOS 버전. 베이스가 그 버전인지 확인만 하고, 다르면 멈춰요. 창은 기본 22.2로 묻고 고른 버전의 배포판만 받아요. 23.2(Android 16, API 36)는 기기 검증 전 실험판이에요. 버전마다 다른 값(SELinux mapping `202404`/`202504`, `ro.lineage.version`이 있는 파일 `/system/build.prop`/`/system/product/etc/build.prop`, 부팅 검증의 API·릴리스 35·15/36·16)은 `build_rom.py`의 `REFERENCES`에 있어요. 서명 키가 서로 달라 7단계는 버전이 바뀌는 `update`를 거절해요 |
+| `--lineage` | `22.2`, `23.2` | 베이스를 따름 | LineageOS 버전. 베이스가 그 버전인지 확인만 하고, 다르면 멈춰요. 창은 기본 23.2로 묻고 고른 버전의 배포판만 받아요. 23.2는 Android 16(API 36), 22.2는 Android 15(API 35)예요. 버전마다 다른 값(SELinux mapping `202404`/`202504`, `ro.lineage.version`이 있는 파일 `/system/build.prop`/`/system/product/etc/build.prop`, 부팅 검증의 API·릴리스 35·15/36·16)은 `build_rom.py`의 `REFERENCES`에 있어요. 서명 키가 서로 달라 7단계는 버전이 바뀌는 `update`를 거절해요 |
 | `--play` | `include`, `exclude` | 베이스를 따름 | Play 서비스 포함(GAPPS) 또는 빼기(VANILLA). 베이스가 실제로 그 판인지 확인만 하고, 다르면 멈춰요 |
 | `--keyboard-languages` | 쉼표 목록 (`app/scripts/keyboard_languages.json`의 107개 코드) | `ko,en-US` | HeliBoard에서 켜 둘 배열. 첫 번째가 처음 쓰는 배열이에요. `--ime-apk`가 있을 때만 키보드를 넣어요 |
 | `--screen-timeout` | `default`, `1m`, `10m`, `15m`, `30m`, `1h`, `6h`, `never` | `never` | 화면 꺼짐 시간. `default`는 Android 기본(1분)이고 `never`는 꺼지지 않아요 |
@@ -770,30 +770,32 @@ zip에서 다시 시작할 때는 설치 도우미가 세션 폴더 대신 zip�
 
 ### 재료 받기
 
-`build_rom.py`가 받는 베이스는 크기와 SHA-256으로 정해 둔 세 가지예요(`REFERENCES`).
+`build_rom.py`가 받는 베이스는 크기와 SHA-256으로 정해 둔 다섯 가지예요(`REFERENCES`).
 
 | 베이스 | 푼 이미지 바이트 | 푼 이미지 SHA-256 | `ro.lineage.version` |
 | --- | ---: | --- | --- |
-| GAPPS 20260105 | 3,340,144,640 | `cd3599e056ba82bc19379fbca7e81ee572589e0dd81b75092c1fee1691a077b7` | `22.2-20260105-GAPPS-EXT4-GSI` |
-| VANILLA 20260105 | 2,623,557,632 | `ad4d00d5b865c35964033c7ac8aafe74c67a1921b7fcd3f9491df643ac17fd8f` | `22.2-20260105-VANILLA-EXT4-GSI` |
-| GAPPS 20261207 ([ods-releases](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261207-UNOFFICIAL-arm64-gsi)) | 3,353,640,960 | `a442bdfd5a8b71bd6cf12b404791d9bf517afaf2228126f8563a3aa0f71bd3b5` | `22.2-20261207-UNOFFICIAL-gsi_arm64` |
+| 23.2 GAPPS 20260524 | 3,446,353,920 | `321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4` | `23.2-20260524-GAPPS-EXT4-GSI` |
+| 23.2 VANILLA 20260524 | 2,733,260,800 | `7b9ba62e8b48b6e40432be949ae0858a8971175c79502550e74691222d3889ff` | `23.2-20260524-VANILLA-EXT4-GSI` |
+| 22.2 GAPPS 20260105 | 3,340,144,640 | `cd3599e056ba82bc19379fbca7e81ee572589e0dd81b75092c1fee1691a077b7` | `22.2-20260105-GAPPS-EXT4-GSI` |
+| 22.2 VANILLA 20260105 | 2,623,557,632 | `ad4d00d5b865c35964033c7ac8aafe74c67a1921b7fcd3f9491df643ac17fd8f` | `22.2-20260105-VANILLA-EXT4-GSI` |
+| 22.2 GAPPS 20261207 ([ods-releases](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261207-UNOFFICIAL-arm64-gsi)) | 3,353,640,960 | `a442bdfd5a8b71bd6cf12b404791d9bf517afaf2228126f8563a3aa0f71bd3b5` | `22.2-20261207-UNOFFICIAL-gsi_arm64` |
 
-실기기에 설치한 것은 GAPPS 20260105예요. 20261207판은 이미지만 만들어 봤고, 서명 키가 달라 설치하려면 userdata를 지워야 해요([시행착오 기록](trial-and-error.md#더-새-보안-패치-조사)).
+실기기에 설치한 것은 23.2 GAPPS 20260524와 22.2 GAPPS 20260105예요. 23.2는 `ro.lineage.version`이 `/system/product/etc/build.prop`에 있고 SELinux mapping이 `202504`예요. 22.2 20261207판은 이미지만 만들어 봤고, 서명 키가 달라 설치하려면 userdata를 지워야 해요([시행착오 기록](trial-and-error.md#더-새-보안-패치-조사)).
 
 ```sh
 mkdir -p "$DL/gsi" "$DL/ime"
-curl -L -o "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z" \
-  "https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2015/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z/download"
-shasum -a 256 "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z"
-# cf4992731f0fbb2a3d09fffeb16ed4f16ad8c023b38427cdc12a0818bc55c7c4
-"$PY" -m py7zr x "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z" "$DL/gsi"
+curl -L -o "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z" \
+  "https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z/download"
+"$PY" -m py7zr x "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z" "$DL/gsi"
+shasum -a 256 "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"
+# 321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4
 curl -L -o "$DL/ime/HeliBoard_4.2-release.apk" \
   https://github.com/Helium314/HeliBoard/releases/download/v4.2/HeliBoard_4.2-release.apk
 shasum -a 256 "$DL/ime/HeliBoard_4.2-release.apk"
 # 69b2b2fb349934371b1ed2d3569541cc0bda987f8aaf5eb5f5b157961f76de86
 ```
 
-VANILLA판은 주소의 `GAPPS`를 `VANILLA`로 바꿔 받아요. VANILLA 아카이브의 해시는 기록해 두지 않았어요. 푼 이미지는 `build_rom.py`가 위 표의 크기와 해시로 확인해요.
+VANILLA판은 주소의 `GAPPS`를 `VANILLA`로 바꿔 받아요. 22.2는 폴더가 `Android%2015`이고 이름이 `LineageOS-22.2-20260105-GAPPS-EXT4-GSI`예요(22.2 GAPPS 아카이브 SHA-256 `cf4992731f0fbb2a3d09fffeb16ed4f16ad8c023b38427cdc12a0818bc55c7c4`). 23.2 아카이브와 VANILLA 아카이브의 해시는 기록해 두지 않았어요. 푼 이미지는 `build_rom.py`가 위 표의 크기와 해시로 확인해요.
 
 ### ext4 이미지를 고치는 방법
 
@@ -944,23 +946,23 @@ d8 --release --min-api 35 --lib "$JAR" --output <stage>/npay-diag.jar <stage>/np
 
 ```sh
 "$PY" app/scripts/build_rom.py \
-  --base "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.img" --out out/npay-gapps \
+  --base "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" --out out/npay-gapps \
   --ndk "$ANDROID_NDK_HOME" --android-jar "$JAR" --d8 d8 --kotlinc kotlinc \
   --ime-apk "$DL/ime/HeliBoard_4.2-release.apk" \
-  --play include --keyboard-languages ko,en-US --screen-timeout never --adb off
-rm "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.img"   # 푼 베이스는 지워도 돼요
+  --lineage 23.2 --play include --keyboard-languages ko,en-US --screen-timeout never --adb off
+rm "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"   # 푼 베이스는 지워도 돼요
 ```
 
-결과 폴더 `out/npay-gapps/`에는 `system.img`, `manifest.json`, `npay-hardware-sdk.jar`, `npay-diag.jar`, `npay-reader`가 생겨요. 스크립트는 결과 폴더 옆 임시 폴더에서 만든 뒤 다 끝나야 이름을 바꿔요. `manifest.json`에는 프로필, 베이스 판과 해시, `system.img`의 크기와 SHA-256, 넣은 파일마다의 SHA-256, 옵션, build id, (있으면) Google 패키지와 키보드 정보가 들어가요. 7단계의 `install_rom.py`가 이 기록으로 이미지를 다시 확인해요. 설치 도우미는 빌드 이름을 물어 산출물 폴더의 `builds/<이름>`에 만들어요. 기본값은 `npay-gapps`(Play를 빼면 `npay-vanilla`)이고 이미 있으면 뒤에 시각을 붙여요. 이름은 영문·숫자·`.`·`_`·`-`만 받아요. 7단계는 빌드가 여럿이면 설치할 빌드를 물어요(기본값은 마지막으로 쓴 빌드).
+결과 폴더 `out/npay-gapps/`에는 `system.img`, `manifest.json`, `npay-hardware-sdk.jar`, `npay-diag.jar`, `npay-reader`가 생겨요. 스크립트는 결과 폴더 옆 임시 폴더에서 만든 뒤 다 끝나야 이름을 바꿔요. `manifest.json`에는 프로필, 베이스 판과 해시, `system.img`의 크기와 SHA-256, 넣은 파일마다의 SHA-256, 옵션, build id, (있으면) Google 패키지와 키보드 정보가 들어가요. 7단계의 `install_rom.py`가 이 기록으로 이미지를 다시 확인해요. 설치 도우미는 빌드 이름을 물어 산출물 폴더의 `builds/<이름>`에 만들어요. 기본값은 `npay-gapps`(Play를 빼면 `npay-vanilla`, 22.2면 뒤에 `-22.2`)이고 이미 있으면 뒤에 시각을 붙여요. 이름은 영문·숫자·`.`·`_`·`-`만 받아요. 7단계는 빌드가 여럿이면 설치할 빌드를 물어요(기본값은 마지막으로 쓴 빌드).
 
 ### 반드시 확인할 것
 
-- 베이스 아카이브와 HeliBoard APK의 SHA-256이 위에 적은 값과 같아요. 푼 이미지는 `build_rom.py`가 크기와 해시로 확인하고, 모르는 이미지면 멈춰요. 다른 베이스는 정책 구조와 서명 키가 달라 이 과정을 그대로 쓸 수 없어요.
-- 완성된 이미지의 `/system/build.prop`에 그 베이스의 `ro.lineage.version`이 있어요(스크립트가 확인해요).
+- 해시를 기록한 베이스 아카이브와 HeliBoard APK의 SHA-256이 위에 적은 값과 같아요. 푼 이미지는 `build_rom.py`가 크기와 해시로 확인하고, 모르는 이미지면 멈춰요. 다른 베이스는 정책 구조와 서명 키가 달라 이 과정을 그대로 쓸 수 없어요.
+- 완성된 이미지에 그 베이스의 `ro.lineage.version`이 있어요(23.2는 `/system/product/etc/build.prop`, 22.2는 `/system/build.prop`. 스크립트가 확인해요).
 - GAPPS판은 product와 system_ext를 system 안에 둬요. `/system/system_ext/etc/init/config/skip_mount.cfg`에 `/product`, `/system_ext`가 있어야 순정 파티션이 이 디렉터리를 가리지 않아요(스크립트가 확인해요).
 - 넣은 파일마다 모드, 소유자 `0`/`0`, `security.selinux` 라벨과 내용을 스크립트가 다시 읽어 확인해요. 특히 `/system/bin/npay-reader`는 `0755`, `npay_reader_exec`예요.
 - macOS·Linux에서는 `e2fsck -fn`이 오류 없이 끝나요. `e2fsck`가 없으면 macOS·Linux에서는 빌드가 멈춰요.
-- GAPPS 20260105 베이스의 결과 `system.img`는 3,287,355,392바이트예요. ext4img는 시각을 부모에서 물려받으므로 같은 입력과 옵션이면 이미지 해시도 같아요. `manifest.json`의 `system_sha256`과 대조해요.
+- 기본 옵션으로 만든 결과 `system.img`는 23.2 GAPPS 20260524 베이스에서 3,391,889,408바이트, 22.2 GAPPS 20260105 베이스에서 3,287,355,392바이트예요. ext4img는 시각을 부모에서 물려받으므로 같은 입력과 옵션이면 이미지 해시도 같아요. `manifest.json`의 `system_sha256`과 대조해요.
 - 이미지의 남은 공간이 넉넉하지 않아요(키보드까지 넣으면 블록 약 2,000개). 더 큰 파일을 넣으려면 이미지를 키우는 단계가 따로 필요해요.
 
 ## 7. ROM 설치
@@ -1062,10 +1064,10 @@ adb -s "$ADB" shell npay-hw identity       # 카드 리더 모듈 신원, 예: N
 
 | 값 | 기대값 |
 | --- | --- |
-| `ro.lineage.version` | 빌드한 베이스의 값 (예: `22.2-20260105-GAPPS-EXT4-GSI`) |
+| `ro.lineage.version` | 빌드한 베이스의 값 (예: `23.2-20260524-GAPPS-EXT4-GSI`) |
 | `sys.boot_completed` | `1` |
 | `ro.boot.slot_suffix` | `_a` |
-| `ro.build.version.sdk` / `release` | `35` / `15` |
+| `ro.build.version.sdk` / `release` | 23.2는 `36` / `16`, 22.2는 `35` / `15` |
 | `ro.product.cpu.abi` | `arm64-v8a` |
 | `init.svc.npay-reader` | `running` |
 | `getenforce` | `Enforcing` |

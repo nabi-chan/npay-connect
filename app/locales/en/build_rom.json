@@ -21,7 +21,7 @@
   "build_rom.help.ime_apk": "HeliBoard 4.2 release APK to bundle as the system keyboard",
   "build_rom.help.keyboard_languages": "Keyboard language codes to enable, comma-separated; the first is the initial layout (default {default}). Codes are listed in app/scripts/keyboard_languages.json. Used only with --ime-apk",
   "build_rom.help.kotlinc": "Kotlin 2.1.21 compiler",
-  "build_rom.help.lineage": "LineageOS version (22.2: Android 15, 23.2: Android 16, experimental). Omitted: taken from the base image",
+  "build_rom.help.lineage": "LineageOS version (23.2: Android 16, 22.2: Android 15). Omitted: taken from the base image",
   "build_rom.help.ndk": "Android NDK r27c directory",
   "build_rom.help.options": "Build options (applied on the first boot after an install or update)",
   "build_rom.help.out": "New output directory",

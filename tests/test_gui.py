@@ -132,7 +132,7 @@ class GuiTest(unittest.TestCase):
         dialog = gui_dialogs.OptionsDialog(self.window, "ROM", fields)
         self.assertEqual(sorted(dialog.combos), ["adb", "hw-test", "lineage", "play", "screen-timeout",
                                                  "setup", "system-language"])
-        self.assertEqual(dialog.combos["lineage"].currentData(), "22.2")  # 검증된 버전이 기본
+        self.assertEqual(dialog.combos["lineage"].currentData(), "23.2")  # 23.2가 기본
         self.assertEqual((dialog.combos["setup"].currentData(), dialog.combos["system-language"].currentData()),
                          ("normal", "ko-KR"))  # 기본: 설정 마법사 그대로, 한국어
         self.assertEqual(dialog.combos["hw-test"].currentData(), "exclude")  # 점검 앱은 기본으로 넣지 않는다

@@ -233,6 +233,13 @@ The base original is kept as a `.7z` in `downloads/gsi/` of the temp work folder
 
 The VANILLA build made before the reader fixes (`out/npay`) and its base `.7z` were deleted on 2026-12-09. Rebuilding it requires downloading the VANILLA archive from the release. The GAPPS build installed on the device (`out/npay-gapps`) and its base `.7z` were also deleted on 2026-12-13. Before deleting, it was rebuilt twice from the same inputs, and the added files' hashes and the image size were confirmed to match the build in the table above. The `system.img` hash in the table remains only as a record.
 
+### 23.2 as the default version (2026-12-15)
+
+- **Decision**: the user made LineageOS 23.2 (Android 16, 20260524 release) the official version and the installer's default. 22.2 (Android 15, 20260105 release) stays as the previous version and can still be picked.
+- **Basis**: on 2026-12-14~15, 23.2 GAPPS was put on the real device with `install` and `update`, and boot, USB ADB and all four boot scripts were checked ([Root boot scripts blocked on 23.2](#root-boot-scripts-blocked-on-232-2026-12-14), [After Android boots](#after-android-boots)).
+- **What changed**: the version default in the window and CLI (`LINEAGE_DEFAULT`) is 23.2. The default build name is `npay-gapps` for 23.2 and gets the version appended for 22.2, like `npay-gapps-22.2`. Build manifests and checkpoints from before `--lineage` existed have no version, so they are read as 22.2, the only version at the time (`LINEAGE_LEGACY`).
+- **What stayed**: 22.2 and 23.2 are signed with different platform keys, so switching versions uses `install` (formats userdata), not `update`. The `profile` value in build manifests (`npay-nc1-kis-p10006-lineage-22.2`) is an identifier `install_rom.py` checks at install time; changing it would make existing builds uninstallable, so it stays. Versions are told apart by `options.lineage` and `variant`.
+
 ### Looking for a newer security patch
 
 A newer Android 15 build was sought for testing security patches. The installed 20260105 build's system security patch is 2025-12-01, and every later release from the same source is LineageOS 23.x (Android 16). From another source, [ods-releases' `lineage-22.2-20261207-UNOFFICIAL-arm64-gsi`](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261207-UNOFFICIAL-arm64-gsi) turned up.

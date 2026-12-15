@@ -1,6 +1,6 @@
 [한국어](how-it-works.md) · English
 
-# Putting LineageOS 22.2 on the Npay Connect: how it works and how to do it by hand
+# Putting LineageOS 23.2 on the Npay Connect: how it works and how to do it by hand
 
 How the installer's seven steps work (dependencies → host tests → pre-unlock backup → bootloader unlock → stock backup → ROM build → ROM install), and how to do them by hand without the launcher. If you use the installer, the quick start in the [README](../README.en.md) is all you need.
 
@@ -738,7 +738,7 @@ This step runs only on the host. No device is needed.
 
 ### Principle
 
-The starting point is the LineageOS 22.2 GSI (raw EXT4) from a [pinned release](https://github.com/MisterZtr/LineageOS_gsi/releases/tag/v2026.01.05-lineage22.2). The build option can pick 23.2 (Android 16, experimental) from the same source instead. Pick either the Google services build (GAPPS) or the plain build (VANILLA); the kernel and vendor stay stock. The system image gets the following:
+The starting point is the LineageOS 23.2 GSI (Android 16, raw EXT4, 20260524 release) from the [MisterZtr source](https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/). The build option can pick the previous 22.2 (Android 15, [20260105 release](https://github.com/MisterZtr/LineageOS_gsi/releases/tag/v2026.01.05-lineage22.2)) from the same source instead. Pick either the Google services build (GAPPS) or the plain build (VANILLA); the kernel and vendor stay stock. The system image gets the following:
 
 - **Card reader service (`npay-reader`)**: an arm64 native service. It talks to the reader module over UART and to the LEDs through sysfs. init starts it and Android apps call it over a LocalSocket.
 - **SELinux rules**: a dedicated domain for the service, UART and LED access rules, and labels for the LED sysfs nodes. They are appended to the system policy and the policy hash is recomputed. Because the hash changes, init recompiles the policy together with the vendor policy at boot.
@@ -753,7 +753,7 @@ The image is not mounted; `app/scripts/ext4img.py` edits it directly. Without ho
 
 | Option (`build_rom.py` argument) | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `--lineage` | `22.2`, `23.2` | Follows the base | LineageOS version. It only checks that the base is that version, and stops if not. The window asks with 22.2 as the default and downloads only releases of the chosen version. 23.2 (Android 16, API 36) is experimental and not yet verified on a device. The values that differ per version (SELinux mapping `202404`/`202504`, the file holding `ro.lineage.version` `/system/build.prop`/`/system/product/etc/build.prop`, the API and release checked after boot 35·15/36·16) are in `REFERENCES` in `build_rom.py`. The signing keys differ, so step 7 refuses an `update` that changes the version |
+| `--lineage` | `22.2`, `23.2` | Follows the base | LineageOS version. It only checks that the base is that version, and stops if not. The window asks with 23.2 as the default and downloads only releases of the chosen version. 23.2 is Android 16 (API 36) and 22.2 is Android 15 (API 35). The values that differ per version (SELinux mapping `202404`/`202504`, the file holding `ro.lineage.version` `/system/build.prop`/`/system/product/etc/build.prop`, the API and release checked after boot 35·15/36·16) are in `REFERENCES` in `build_rom.py`. The signing keys differ, so step 7 refuses an `update` that changes the version |
 | `--play` | `include`, `exclude` | Follows the base | Include Play services (GAPPS) or leave them out (VANILLA). It only checks that the base really is that build, and stops if not |
 | `--keyboard-languages` | Comma list (107 codes in `app/scripts/keyboard_languages.json`) | `ko,en-US` | Layouts enabled in HeliBoard. The first is the one in use at first. The keyboard is only added with `--ime-apk` |
 | `--screen-timeout` | `default`, `1m`, `10m`, `15m`, `30m`, `1h`, `6h`, `never` | `never` | Screen timeout. `default` is the Android default (1 min) and `never` keeps the screen on |
@@ -770,30 +770,32 @@ The other arguments give the locations of inputs and tools: `--base` (base image
 
 ### Getting the inputs
 
-`build_rom.py` accepts three bases, identified by size and SHA-256 (`REFERENCES`).
+`build_rom.py` accepts five bases, identified by size and SHA-256 (`REFERENCES`).
 
 | Base | Extracted image bytes | Extracted image SHA-256 | `ro.lineage.version` |
 | --- | ---: | --- | --- |
-| GAPPS 20260105 | 3,340,144,640 | `cd3599e056ba82bc19379fbca7e81ee572589e0dd81b75092c1fee1691a077b7` | `22.2-20260105-GAPPS-EXT4-GSI` |
-| VANILLA 20260105 | 2,623,557,632 | `ad4d00d5b865c35964033c7ac8aafe74c67a1921b7fcd3f9491df643ac17fd8f` | `22.2-20260105-VANILLA-EXT4-GSI` |
-| GAPPS 20261207 ([ods-releases](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261207-UNOFFICIAL-arm64-gsi)) | 3,353,640,960 | `a442bdfd5a8b71bd6cf12b404791d9bf517afaf2228126f8563a3aa0f71bd3b5` | `22.2-20261207-UNOFFICIAL-gsi_arm64` |
+| 23.2 GAPPS 20260524 | 3,446,353,920 | `321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4` | `23.2-20260524-GAPPS-EXT4-GSI` |
+| 23.2 VANILLA 20260524 | 2,733,260,800 | `7b9ba62e8b48b6e40432be949ae0858a8971175c79502550e74691222d3889ff` | `23.2-20260524-VANILLA-EXT4-GSI` |
+| 22.2 GAPPS 20260105 | 3,340,144,640 | `cd3599e056ba82bc19379fbca7e81ee572589e0dd81b75092c1fee1691a077b7` | `22.2-20260105-GAPPS-EXT4-GSI` |
+| 22.2 VANILLA 20260105 | 2,623,557,632 | `ad4d00d5b865c35964033c7ac8aafe74c67a1921b7fcd3f9491df643ac17fd8f` | `22.2-20260105-VANILLA-EXT4-GSI` |
+| 22.2 GAPPS 20261207 ([ods-releases](https://github.com/ods-releases/arm64/releases/tag/lineage-22.2-20261207-UNOFFICIAL-arm64-gsi)) | 3,353,640,960 | `a442bdfd5a8b71bd6cf12b404791d9bf517afaf2228126f8563a3aa0f71bd3b5` | `22.2-20261207-UNOFFICIAL-gsi_arm64` |
 
-The real device runs GAPPS 20260105. The 20261207 image was only built, and since its signing key is different, installing it requires wiping userdata ([trial-and-error log](trial-and-error.en.md#looking-for-a-newer-security-patch)).
+The builds installed on the real device are 23.2 GAPPS 20260524 and 22.2 GAPPS 20260105. On 23.2, `ro.lineage.version` lives in `/system/product/etc/build.prop` and the SELinux mapping is `202504`. The 22.2 20261207 image was only built, and since its signing key is different, installing it requires wiping userdata ([trial-and-error log](trial-and-error.en.md#looking-for-a-newer-security-patch)).
 
 ```sh
 mkdir -p "$DL/gsi" "$DL/ime"
-curl -L -o "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z" \
-  "https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2015/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z/download"
-shasum -a 256 "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z"
-# cf4992731f0fbb2a3d09fffeb16ed4f16ad8c023b38427cdc12a0818bc55c7c4
-"$PY" -m py7zr x "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.7z" "$DL/gsi"
+curl -L -o "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z" \
+  "https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z/download"
+"$PY" -m py7zr x "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z" "$DL/gsi"
+shasum -a 256 "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"
+# 321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4
 curl -L -o "$DL/ime/HeliBoard_4.2-release.apk" \
   https://github.com/Helium314/HeliBoard/releases/download/v4.2/HeliBoard_4.2-release.apk
 shasum -a 256 "$DL/ime/HeliBoard_4.2-release.apk"
 # 69b2b2fb349934371b1ed2d3569541cc0bda987f8aaf5eb5f5b157961f76de86
 ```
 
-For VANILLA, replace `GAPPS` with `VANILLA` in the URL. The VANILLA archive hash was not recorded; `build_rom.py` checks the extracted image against the size and hash in the table above.
+For VANILLA, replace `GAPPS` with `VANILLA` in the URL. For 22.2 the folder is `Android%2015` and the name is `LineageOS-22.2-20260105-GAPPS-EXT4-GSI` (22.2 GAPPS archive SHA-256 `cf4992731f0fbb2a3d09fffeb16ed4f16ad8c023b38427cdc12a0818bc55c7c4`). The 23.2 and VANILLA archive hashes were not recorded; `build_rom.py` checks the extracted image against the size and hash in the table above.
 
 ### How the ext4 image is edited
 
@@ -944,23 +946,23 @@ The build command writes the options out with their defaults.
 
 ```sh
 "$PY" app/scripts/build_rom.py \
-  --base "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.img" --out out/npay-gapps \
+  --base "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" --out out/npay-gapps \
   --ndk "$ANDROID_NDK_HOME" --android-jar "$JAR" --d8 d8 --kotlinc kotlinc \
   --ime-apk "$DL/ime/HeliBoard_4.2-release.apk" \
-  --play include --keyboard-languages ko,en-US --screen-timeout never --adb off
-rm "$DL/gsi/LineageOS-22.2-20260105-GAPPS-EXT4-GSI.img"   # the extracted base can go
+  --lineage 23.2 --play include --keyboard-languages ko,en-US --screen-timeout never --adb off
+rm "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"   # the extracted base can go
 ```
 
-The result folder `out/npay-gapps/` gets `system.img`, `manifest.json`, `npay-hardware-sdk.jar`, `npay-diag.jar` and `npay-reader`. The script builds in a temporary folder next to the result folder and renames it only when everything is done. `manifest.json` holds the profile, the base build and its hash, the size and SHA-256 of `system.img`, the SHA-256 of every inserted file, the options, the build id, and (if present) the Google package and keyboard details. In step 7, `install_rom.py` checks the image again against this record. The installer asks for a build name and builds into the output folder's `builds/<name>`. The default is `npay-gapps` (`npay-vanilla` without Play), with a timestamp added if it already exists. Names accept letters, digits, `.`, `_` and `-` only. Step 7 asks which build to install when there are several (the default is the build used last).
+The result folder `out/npay-gapps/` gets `system.img`, `manifest.json`, `npay-hardware-sdk.jar`, `npay-diag.jar` and `npay-reader`. The script builds in a temporary folder next to the result folder and renames it only when everything is done. `manifest.json` holds the profile, the base build and its hash, the size and SHA-256 of `system.img`, the SHA-256 of every inserted file, the options, the build id, and (if present) the Google package and keyboard details. In step 7, `install_rom.py` checks the image again against this record. The installer asks for a build name and builds into the output folder's `builds/<name>`. The default is `npay-gapps` (`npay-vanilla` without Play, with `-22.2` appended for 22.2), with a timestamp added if it already exists. Names accept letters, digits, `.`, `_` and `-` only. Step 7 asks which build to install when there are several (the default is the build used last).
 
 ### Must check
 
-- The base archive and the HeliBoard APK match the SHA-256 values above. `build_rom.py` checks the extracted image by size and hash and stops on an unknown image. Other bases differ in policy structure and signing key, so this process does not apply to them as is.
-- The finished image's `/system/build.prop` has that base's `ro.lineage.version` (the script checks this).
+- The base archives with recorded hashes and the HeliBoard APK match the SHA-256 values above. `build_rom.py` checks the extracted image by size and hash and stops on an unknown image. Other bases differ in policy structure and signing key, so this process does not apply to them as is.
+- The finished image has that base's `ro.lineage.version` (in `/system/product/etc/build.prop` on 23.2, `/system/build.prop` on 22.2; the script checks this).
 - GAPPS builds keep product and system_ext inside system. `/system/system_ext/etc/init/config/skip_mount.cfg` must list `/product` and `/system_ext` so the stock partitions do not hide those directories (the script checks this).
 - For every inserted file the script reads back the mode, owner `0`/`0`, `security.selinux` label and contents. In particular `/system/bin/npay-reader` is `0755`, `npay_reader_exec`.
 - On macOS and Linux `e2fsck -fn` finishes without errors. Without `e2fsck`, the build stops on macOS and Linux.
-- The resulting `system.img` from the GAPPS 20260105 base is 3,287,355,392 bytes. ext4img inherits timestamps from the parent, so the same inputs and options also give the same image hash. Compare it with `system_sha256` in `manifest.json`.
+- With the default options, the resulting `system.img` is 3,391,889,408 bytes from the 23.2 GAPPS 20260524 base and 3,287,355,392 bytes from the 22.2 GAPPS 20260105 base. ext4img inherits timestamps from the parent, so the same inputs and options also give the same image hash. Compare it with `system_sha256` in `manifest.json`.
 - There is not much free space left in the image (about 2,000 blocks with the keyboard). Adding larger files needs a separate step that grows the image.
 
 ## 7. ROM install
@@ -1062,10 +1064,10 @@ What `verify-boot` checks:
 
 | Value | Expected |
 | --- | --- |
-| `ro.lineage.version` | The value of the base you built from (e.g. `22.2-20260105-GAPPS-EXT4-GSI`) |
+| `ro.lineage.version` | The value of the base you built from (e.g. `23.2-20260524-GAPPS-EXT4-GSI`) |
 | `sys.boot_completed` | `1` |
 | `ro.boot.slot_suffix` | `_a` |
-| `ro.build.version.sdk` / `release` | `35` / `15` |
+| `ro.build.version.sdk` / `release` | `36` / `16` on 23.2, `35` / `15` on 22.2 |
 | `ro.product.cpu.abi` | `arm64-v8a` |
 | `init.svc.npay-reader` | `running` |
 | `getenforce` | `Enforcing` |

@@ -15,7 +15,7 @@ try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QWidget, QApplication, QDialogButtonBox
-    from app import build_options, gui, i18n, runner, toolchain
+    from app import build_options, gui, gui_theme, i18n, runner, toolchain
     from app.ui import Option
 except ImportError:  # PySide6가 없는 Python
     gui = None
@@ -99,7 +99,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(w.log.toPlainText().splitlines()[-2:], ["BROM 연결", "DA 보내기"])
         # 명령 출력은 앞의 안내 문구 색을 물려받지 않는다.
         block = w.log.document().findBlock(w.log.toPlainText().index("Progress: 30%"))
-        notice_color = gui.theme()["amber_ink"].lower()
+        notice_color = gui_theme.theme()["amber_ink"].lower()
         self.assertNotEqual(block.begin().fragment().charFormat().foreground().color().name(), notice_color)
         # 세션 이벤트에도 남는다.
         kinds = [e["kind"] for e in w.events.since(0)[0]]
@@ -148,7 +148,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(box.text.objectName(), "messageDanger")  # 빨간 문장
         box.show()
         self.app.processEvents()
-        self.assertEqual(box.text.palette().color(box.text.foregroundRole()).name(), gui.theme()["red"].lower())
+        self.assertEqual(box.text.palette().color(box.text.foregroundRole()).name(), gui_theme.theme()["red"].lower())
         yes = box.buttons["yes"]
         self.assertEqual(yes.objectName(), "danger")  # 위험한 쪽은 빨간 외곽선, 기본(아니요)은 초록
         self.assertEqual(box.default_button().objectName(), "primary")
@@ -172,9 +172,9 @@ class GuiTest(unittest.TestCase):
 
     def test_message_icons_are_drawn(self):
         """아이콘은 종류마다 직접 그린다: info 초록, question 파랑, warning 앰버, danger 빨강."""
-        tk = gui.theme()
+        tk = gui_theme.theme()
         for kind, color in (("info", "green"), ("question", "blue"), ("warning", "amber"), ("danger", "red")):
-            image = gui.message_pixmap(28, kind).toImage()
+            image = gui_theme.message_pixmap(28, kind).toImage()
             self.assertEqual(image.pixelColor(14, 24).name(), tk[color].lower(), kind)
 
     def test_build_options_from_core(self):
@@ -247,7 +247,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(items["test"].data(gui.STATE_ROLE), "failed")
         self.assertTrue(items["unlock"].data(gui.CURRENT_ROLE))
         self.assertEqual(items["build"].data(gui.STATE_ROLE), "pending")
-        self.assertEqual(w.pulse_timer.isActive(), gui.motion_allowed())  # 진행 중 LED만 깜빡인다
+        self.assertEqual(w.pulse_timer.isActive(), gui_theme.motion_allowed())  # 진행 중 LED만 깜빡인다
         w.on_steps({}, "backup", idle=True)
         self.assertEqual(items["backup"].data(gui.STATE_ROLE), "next")
         self.assertEqual(w.handle_remote("status", {})["steps"]["backup"], "next")
@@ -651,10 +651,10 @@ class GuiTest(unittest.TestCase):
         dialog.close()
 
     def test_app_icon_is_drawn(self):
-        icon = gui.app_icon()
+        icon = gui_theme.app_icon()
         self.assertFalse(icon.isNull())
-        image = gui.app_pixmap(32).toImage()
-        self.assertEqual(image.pixelColor(16, 2).name(), gui.MARK_COLORS["body"].lower())  # 초록 바탕
+        image = gui_theme.app_pixmap(32).toImage()
+        self.assertEqual(image.pixelColor(16, 2).name(), gui_theme.MARK_COLORS["body"].lower())  # 초록 바탕
         self.assertEqual(image.pixelColor(0, 0).alpha(), 0)  # 둥근 모서리 밖은 투명
 
 

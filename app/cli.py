@@ -20,6 +20,7 @@ COLOR = sys.stdout.isatty()
 SCRIPTS = ("build_rom", "build_hwtest", "enter_fastboot", "brom_unlock", "stock_backup", "install_rom")
 FLOW_COMMANDS = ("resume", "restart", "from", "setup")
 COMMANDS = ("resume", "restart", "from", "status", "setup", "test", "attach", "answer", "stop")
+YES, NO = ("y", "yes", "ㅛ"), ("n", "no", "ㅜ")  # ㅛ·ㅜ는 한글 자판에서 y·n 자리
 
 
 def paint(code, text):
@@ -29,6 +30,10 @@ def paint(code, text):
 def bar(fraction, width=20):
     filled = int(fraction * width)
     return "█" * filled + "░" * (width - filled)
+
+
+def print_aborted(reason):
+    print(paint("31", t("cli.aborted")) + reason, file=sys.stderr)
 
 
 def parse_numbers(text, count):
@@ -42,6 +47,17 @@ def parse_numbers(text, count):
     return sorted(picked)
 
 
+def task_parts(kind, fraction, elapsed, eta, detail):
+    """작업 한 줄의 조각. 다운로드는 파일 이름이 라벨이라 막대, 속도, 남은 시간만 쓰고,
+    다른 작업은 막대와 퍼센트, 지난 시간, 자세한 글, 남은 시간을 쓴다."""
+    remaining = t("cli.task_eta", duration=runner.fmt_dur(eta)) if eta is not None else ""
+    tail = [p for p in (detail, remaining) if p]
+    if kind == "download":
+        return ([bar(fraction, 10)] if fraction is not None else []) + tail
+    lead = [f"{bar(fraction, 10)} {fraction * 100:.0f}%"] if fraction is not None else []
+    return lead + [t("cli.task_elapsed", duration=runner.fmt_dur(elapsed))] + tail
+
+
 class TerminalUI(UI):
     is_tty = sys.stdin.isatty()
 
@@ -49,10 +65,14 @@ class TerminalUI(UI):
         self.task_info = {}
         self.inline = False
 
-    def _line(self, text):
+    def _end_inline(self):
+        """고쳐 쓰던 진행 줄이 있으면 줄을 바꿔 그 줄을 남긴다."""
         if self.inline:
             sys.stdout.write("\n")
             self.inline = False
+
+    def _line(self, text):
+        self._end_inline()
         print(text, flush=True)
 
     def say(self, text):
@@ -72,9 +92,7 @@ class TerminalUI(UI):
         sys.stdout.flush()
 
     def _input(self, prompt):
-        if self.inline:
-            sys.stdout.write("\n")
-            self.inline = False
+        self._end_inline()
         try:
             return input(prompt)
         except EOFError:
@@ -89,9 +107,9 @@ class TerminalUI(UI):
             answer = self._input(f"{question} [{'Y/n' if default else 'y/N'}] ")
             if answer is None or answer.strip() == "":
                 return default
-            if answer.strip().lower() in ("y", "yes", "ㅛ"):
+            if answer.strip().lower() in YES:
                 return True
-            if answer.strip().lower() in ("n", "no", "ㅜ"):
+            if answer.strip().lower() in NO:
                 return False
 
     def choose(self, question, options, default=None):
@@ -154,20 +172,12 @@ class TerminalUI(UI):
         info = self.task_info.get(label)
         if not info:
             return
-        if info["kind"] == "download":  # 파일 이름은 라벨, 뒤에는 속도와 남은 시간만
-            parts = [p for p in (detail, eta is not None and t("cli.task_eta", duration=runner.fmt_dur(eta))) if p]
-            if fraction is not None:
-                parts.insert(0, bar(fraction, 10))
-        else:
-            parts = [t("cli.task_elapsed", duration=runner.fmt_dur(elapsed))]
-        if fraction is not None and info["kind"] != "download":
-            parts.insert(0, f"{bar(fraction, 10)} {fraction * 100:.0f}%")
-        if info["kind"] != "download":
-            if detail:
-                parts.append(detail)
-            if eta is not None:
-                parts.append(t("cli.task_eta", duration=runner.fmt_dur(eta)))
-        text = f"  ⏱ {label} · " + " · ".join(parts)
+        parts = task_parts(info["kind"], fraction, elapsed, eta, detail)
+        self._show_task(info, f"  ⏱ {label} · " + " · ".join(parts), fraction)
+
+    def _show_task(self, info, text, fraction):
+        """파일 작업과 다운로드는 터미널이면 0.5초마다 한 줄을 고쳐 쓰고, 아니면(파이프) 10%마다 한 줄씩 쓴다.
+        명령은 task_start에서 정한 간격(30초, 오래 걸리면 60초)마다 한 줄씩 쓴다."""
         now = time.monotonic()
         if info["kind"] in ("file", "download") and sys.stdout.isatty():
             if now - info["last"] >= 0.5:
@@ -237,6 +247,33 @@ def run_script(name, args):
     return subprocess.call(argv)
 
 
+def local_start(flow, ui, command, args):
+    """로컬 흐름을 시작할 단계. resume인데 이미 다 마친 흐름에서 처음부터 다시 하지 않기로 하면 None."""
+    if command == "restart":
+        print(t("cli.restart_notice"))
+        return flow.plan_start("restart")
+    if command == "from":
+        return flow.plan_start("from", args[0] if args else None)
+    start = flow.plan_start("resume")
+    if start is None:
+        print(t("cli.finished_before", when=flow.state.get("finished_at")))
+        if not ui.ask(t("cli.ask_restart"), False):
+            return None
+        return flow.plan_start("restart")
+    if flow.state.path.exists() and start != core.STEP_NAMES[0]:
+        print(paint("1", t("cli.resume_notice")) + t("cli.resume_hint"))
+    return start
+
+
+def print_leftovers(flow):
+    """멈춘 뒤 남은 것: 이어 갈 체크포인트 단계와 지우지 않은 푼 백업 폴더."""
+    nxt = flow.next_step()
+    if nxt and nxt != "finished":
+        print(t("cli.checkpoint_left", step=nxt))
+    if flow.session_unzipped and flow.session_unzipped.is_dir():
+        print(t("cli.unzipped_left", path=flow.session_unzipped))
+
+
 def run_local(command, args):
     ui = TerminalUI()
     flow = core.Flow(ui)
@@ -249,20 +286,9 @@ def run_local(command, args):
             return 0 if flow.setup() else 1
         if command == "test":
             return 0 if flow.tests() else 1
-        if command == "restart":
-            print(t("cli.restart_notice"))
-            start = flow.plan_start("restart")
-        elif command == "from":
-            start = flow.plan_start("from", args[0] if args else None)
-        else:
-            start = flow.plan_start("resume")
-            if start is None:
-                print(t("cli.finished_before", when=flow.state.get("finished_at")))
-                if not ui.ask(t("cli.ask_restart"), False):
-                    return 0
-                start = flow.plan_start("restart")
-            elif flow.state.path.exists() and start != core.STEP_NAMES[0]:
-                print(paint("1", t("cli.resume_notice")) + t("cli.resume_hint"))
+        start = local_start(flow, ui, command, args)
+        if start is None:
+            return 0
         print(paint("1", t("cli.title")))
         print_steps(flow, start)
         print(t("cli.steps_hint"))
@@ -271,14 +297,10 @@ def run_local(command, args):
             folders.schedule_self_delete()  # 이 프로세스가 끝나면 프로그램 폴더를 지운다
         return 0
     except (Abort, Cancelled) as exc:
-        print(paint("31", t("cli.aborted")) + (str(exc) or t("cli.stopped")), file=sys.stderr)
+        print_aborted(str(exc) or t("cli.stopped"))
     except KeyboardInterrupt:
         print("\n" + paint("33", t("cli.stopped")))
-    nxt = flow.next_step()
-    if nxt and nxt != "finished":
-        print(t("cli.checkpoint_left", step=nxt))
-    if flow.session_unzipped and flow.session_unzipped.is_dir():
-        print(t("cli.unzipped_left", path=flow.session_unzipped))
+    print_leftovers(flow)
     return 1
 
 
@@ -353,6 +375,23 @@ def answer_interactively(ui, q):
     raise Abort(t("cli.session_unknown_question", kind=kind))
 
 
+def show_event(ui, event):
+    """세션 기록 한 건을 터미널에 쓴다. 작업이 끝났다는 기록이면 True. 질문은 attach가 status에서 받아 묻는다."""
+    kind, text = event.get("kind"), event.get("text", "")
+    if kind == "question":
+        return False
+    if kind == "finished":
+        ui.say(text)
+        return True
+    if kind == "output":
+        ui.output(text)
+    elif kind in ("warn", "notice", "heading"):
+        getattr(ui, kind)(text)
+    else:
+        ui.say(text)
+    return False
+
+
 def attach(client):
     """세션의 기록을 따라가며 보여 주고, 질문이 오면 터미널에서 답한다. Ctrl-C면 떨어지고 창의 작업은 계속된다."""
     ui = TerminalUI()
@@ -363,19 +402,9 @@ def attach(client):
         while True:
             reply = call(client, "events", since=since)
             for event in reply.get("events", []):
-                kind, text = event.get("kind"), event.get("text", "")
-                if kind == "question":  # 질문은 아래 status에서 받아 묻는다.
-                    continue
-                if kind == "finished":
-                    ui.say(text)
+                if show_event(ui, event):
                     print(t("cli.session_finished"))
                     return 0
-                if kind == "output":
-                    ui.output(text)
-                elif kind in ("warn", "notice", "heading"):
-                    getattr(ui, kind)(text)
-                else:
-                    ui.say(text)
             since = reply.get("next", since)
             status = call(client, "status")
             q = status.get("question")
@@ -395,6 +424,30 @@ def attach(client):
         return 1
 
 
+def send_answer(client, args):
+    """`answer <값>`: 창이 묻고 있는 질문에 답한다."""
+    if not args:
+        print(t("cli.answer_usage"), file=sys.stderr)
+        return 2
+    q = call(client, "status").get("question")
+    if not q:
+        print(t("cli.session_no_question"))
+        return 1
+    call(client, "answer", id=q.get("id"), value=parse_answer(q, " ".join(args)))
+    print(t("cli.session_answered"))
+    return 0
+
+
+def start_remote(client, command, args):
+    """흐름 명령은 새 흐름을 띄우지 않고 창에 시작을 부탁한다. 이미 돌고 있으면 그대로 둔다."""
+    print(t("cli.session_busy"))
+    if call(client, "status").get("running"):
+        print(t("cli.session_already_running"))
+    else:
+        call(client, "start", mode=command, step=args[0] if args else None)
+        print(t("cli.session_started", mode=command))
+
+
 def run_remote(client, command, args):
     try:
         if command == "status":
@@ -405,26 +458,12 @@ def run_remote(client, command, args):
             print(t("cli.session_stop"))
             return 0
         if command == "answer":
-            if not args:
-                print(t("cli.answer_usage"), file=sys.stderr)
-                return 2
-            q = call(client, "status").get("question")
-            if not q:
-                print(t("cli.session_no_question"))
-                return 1
-            call(client, "answer", id=q.get("id"), value=parse_answer(q, " ".join(args)))
-            print(t("cli.session_answered"))
-            return 0
+            return send_answer(client, args)
         if command in FLOW_COMMANDS:
-            print(t("cli.session_busy"))
-            if call(client, "status").get("running"):
-                print(t("cli.session_already_running"))
-            else:
-                call(client, "start", mode=command, step=args[0] if args else None)
-                print(t("cli.session_started", mode=command))
+            start_remote(client, command, args)
         return attach(client)
     except Abort as exc:
-        print(paint("31", t("cli.aborted")) + str(exc), file=sys.stderr)
+        print_aborted(str(exc))
         return 1
     finally:
         client.close()
@@ -434,7 +473,7 @@ def parse_answer(q, text):
     """`answer <값>`의 글을 질문 종류에 맞는 값으로 바꾼다. choose는 1부터 센 번호, choose_many는 쉼표로 구분한 번호."""
     kind = q.get("kind")
     if kind == "ask":
-        return text.strip().lower() in ("y", "yes", "ㅛ", "1", "true")
+        return text.strip().lower() in YES + ("1", "true")
     if kind == "choose":
         if not text.strip().isdigit():
             raise Abort(t("cli.answer_number"))
@@ -452,14 +491,19 @@ def parse_answer(q, text):
 
 # ------------------------------------------------------------------ 입구
 
-def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
+def take_language(args):
+    """맨 앞의 `--lang ko`나 `--lang=ko`로 언어를 정하고, 나머지 인자를 돌려준다."""
     if args[:1] == ["--lang"] and len(args) > 1:
         i18n.set_language(args[1])
-        args = args[2:]
-    elif args[:1] and args[0].startswith("--lang="):
+        return args[2:]
+    if args[:1] and args[0].startswith("--lang="):
         i18n.set_language(args[0].split("=", 1)[1])
-        args = args[1:]
+        return args[1:]
+    return args
+
+
+def main(argv=None):
+    args = take_language(list(sys.argv[1:] if argv is None else argv))
     if args[:1] in (["-h"], ["--help"], ["help"]):
         print(t("cli.usage"))
         return 0

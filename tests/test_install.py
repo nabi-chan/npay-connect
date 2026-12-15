@@ -236,7 +236,7 @@ class ReleaseTest(unittest.TestCase):
 
 
 class BackupCheck(unittest.TestCase):
-    """7단계 백업 대조: 쓰기·복구에 쓰는 파일은 해시로, USER 원본은 크기만. 통과한 파일은 바뀌지 않았으면 다시 읽지 않는다."""
+    """6단계(ROM 설치) 백업 대조: 쓰기·복구에 쓰는 파일은 해시로, USER 원본은 크기만. 통과한 파일은 바뀌지 않았으면 다시 읽지 않는다."""
 
     @classmethod
     def setUpClass(cls):
@@ -256,7 +256,7 @@ class BackupCheck(unittest.TestCase):
             (self.folder / name).write_bytes(data)
         sparse_file(self.folder / "emmc_user_full.bin", rom.BACKUPS["emmc_user_full.bin"])  # 빈 자리만 있는 31GB, 내용은 해시하지 않는다
         lines = [f"{hashlib.sha256(d).hexdigest()}  {n}" for n, d in contents.items()]
-        lines.append(f"{'0' * 64}  emmc_user_full.bin")  # 7단계는 원본 해시를 읽지 않는다
+        lines.append(f"{'0' * 64}  emmc_user_full.bin")  # 6단계는 원본 해시를 읽지 않는다
         (self.folder / "SHA256SUMS").write_text("\n".join(lines) + "\n")
         for target, value in (("stock_system_size", 6), ("group_members", (["system_a"], 0))):
             patcher = patch.object(rom, target, return_value=value)

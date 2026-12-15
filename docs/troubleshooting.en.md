@@ -276,7 +276,7 @@ Step 3 (pre-unlock backup) and step 4 (unlock) go down Preloader → BROM → DA
 ### `Some build tools are missing.` → `Can't build without the build tools.`
 
 - **Cause**: one of kotlinc, d8/aapt2, android.jar, the NDK, or java is missing, or e2fsck is missing on macOS or Linux. Windows does only its own check, without e2fsck.
-- **Fix**: this step calls the dependency setup again, so accept the installs. On macOS, install e2fsprogs with Homebrew.
+- **Fix**: the build calls the dependency setup again, so accept the installs. On macOS, install e2fsprogs with Homebrew.
 
 ### `The image size does not match any known base image.` / `The image SHA-256 does not match any known base image.`
 
@@ -312,7 +312,7 @@ Step 3 (pre-unlock backup) and step 4 (unlock) go down Preloader → BROM → DA
 ### `The keyboard APK's SHA-256 does not match the HeliBoard 4.2 release.`
 
 - **Cause**: `downloads/ime/HeliBoard_4.2-release.apk` in the temp work folder is damaged or a different file.
-- **Fix**: delete that file and run the build step again; it will ask whether to download it again.
+- **Fix**: delete that file and build again; it will ask whether to download it again.
 
 ### Other build messages
 
@@ -329,8 +329,8 @@ Step 3 (pre-unlock backup) and step 4 (unlock) go down Preloader → BROM → DA
 
 ### `The session needs all eight stock backup files and SHA256SUMS.` / `No build in <folder>.`
 
-- **Cause**: install needs both the stock backup and a build. Builds are looked up in the output folder's `builds/`.
-- **Fix**: run the "Stock backup" or "Build ROM" step first. If you deleted the session folder, pick the zip in the output folder's `backups/` when asked for the session.
+- **Cause**: install needs both the stock backup and a build. Builds are looked up in the output folder's `builds/`. If there are no builds and you answer 'No' to step 6's `There are no builds. Make one now?`, it stops like this.
+- **Fix**: run the "Stock backup" step first, or make a build from the "ROM builds" menu (`app.cli build` in a terminal). You can also run step 6 again and choose 'Build' to make one on the spot. If you deleted the session folder, pick the zip in the output folder's `backups/` when asked for the session.
 
 ### `preflight failed.`
 
@@ -452,7 +452,7 @@ If `npay-hw identity` fails, an earlier card test may have been cut off and left
 | `No question is waiting for an answer.` | There is no question to `answer`. Check with `status`. |
 | `This question has several fields. Answer it with attach.` | Questions with several fields, such as the build options, cannot be answered with `answer`. Use `attach`. |
 | `Lost the connection to the window session.` | The window closed or crashed. Read `work/gui.log` and reopen it with the launcher; it asks whether to continue. |
-| `Unknown command: <command> (available: …)` / `Unknown step: <step>` | The command, or the step name after `from`, is wrong. The step names are `setup test dump unlock backup build install`. |
+| `Unknown command: <command> (available: …)` / `Unknown step: <step>` | The command, or the step name after `from`, is wrong. The step names are `setup test dump unlock backup install`. The ROM build is not a step but the `build` command. |
 
 There is no need to delete a leftover `work/gui-session.json` by hand. The terminal only treats it as a window session if that pid's process is alive and it can actually attach, and the window cleans up the leftover file when it starts.
 
@@ -460,9 +460,9 @@ Commands for the checkpoint:
 
 - `status`: show the current state
 - `restart`: clear the checkpoint and start from step 1. Backups and builds you already have are not deleted.
-- `from <step>`: start from that step (`setup test dump unlock backup build install`)
+- `from <step>`: start from that step (`setup test dump unlock backup install`)
 
-In the window, choosing "No" to "Continue where you left off?" when reopening and then "Yes" to "Clear your progress?" clears the checkpoint like `restart` and goes to the start screen. The "Start over" button after finishing every step does the same.
+In the window, choosing "No" to "Continue where you left off?" when reopening and then "Yes" to "Clear your progress?" clears the checkpoint like `restart` and goes to the start screen. Pressing "Reset" at the bottom left while idle, or the "Start over" button after finishing every step, does the same.
 
 ### Changing the window's language
 

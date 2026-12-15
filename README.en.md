@@ -12,7 +12,7 @@
 
 A tool for repurposing the Naver Pay payment terminal **Npay Connect** (`s1551_public_combo`, MediaTek MT6768/MT6769) as a regular Android device. It keeps the stock kernel and vendor HAL, puts a LineageOS GSI on slot A, and adds a hardware service and Kotlin SDK for the card reader and LEDs. The default version is LineageOS 23.2 (Android 16); the previous version, 22.2 (Android 15), can also be picked.
 
-The installer window guides you step by step through the stock backup, bootloader unlock, ROM build and installation, and you can resume where you stopped. It starts with one command and needs nothing else installed.
+The installer window guides you step by step through the stock backup, bootloader unlock and ROM installation, and you can resume where you stopped. The ROM build is separate from the install steps and can be done at any time. It starts with one command and needs nothing else installed.
 
 ![Installer](docs/screenshots/main-en-light.png)
 
@@ -55,8 +55,11 @@ Each press of "Next" runs one step, and a checkpoint is saved to `work/run-state
 | 3. Pre-unlock backup | Goes from Preloader down to BROM and DA, reads the eMMC and records SHA256SUMS. You choose the whole device (USER 31 GB, about 80 minutes) or a range without userdata | No |
 | 4. Bootloader unlock | Writes the unlocked state to seccfg and checks `unlocked=yes` in the bootloader. Skipped if the device is already unlocked | **Yes** |
 | 5. Stock backup | Creates the slot A restore files, packs the session as `backups/npay-connect-<serial>.zip` and verifies it by reading it back | No |
-| 6. Build ROM | Choose build options, fetch the base GSI and build `system.img` under `builds/` | No |
-| 7. Install ROM | Checks backup and image hashes, writes slot A and reboots | **Yes** |
+| 6. Install ROM | Picks the build to install (builds one on the spot if there is none), checks backup and image hashes, writes slot A and reboots | **Yes** |
+
+The ROM build is not an install step. Make builds at any time without the device from the 'ROM builds' menu at the bottom of the window's left rail or with `app.cli build` in a terminal (choose build options, fetch the base GSI and build `system.img` under `builds/`), and step 6 picks one of them. You can also choose 'Build the ROM only' on the start screen.
+
+![ROM builds menu](docs/screenshots/builds-en-light.png)
 
 Before writing to the device, a warning dialog (default "No") asks for confirmation, and nothing is written if the serial, backup hashes or bootloader state do not match. You cannot stop while the device is being written. The installer goes only as far as the reboot; installation is done when the first-boot setup or the home screen appears on the device. See [How it works](docs/how-it-works.en.md) for how each step works and how to do it by hand.
 
@@ -99,7 +102,8 @@ You can run the flow without the window, or control an open window session from 
 PY=work/mtk-venv/bin/python        # Windows: work\mtk-venv\Scripts\python.exe
 $PY -m app.cli status              # step status and estimated time left
 $PY -m app.cli attach              # follow the open window's log and answer its questions
-$PY -m app.cli from build          # start from a step (setup test dump unlock backup build install)
+$PY -m app.cli from install        # start from a step (setup test dump unlock backup install)
+$PY -m app.cli build              # build a ROM separately from the install steps
 $PY -m app.cli --lang en status    # in English
 $PY -m app.cli install_rom probe --serial "$SERIAL"   # run a script in app/scripts directly
 ```
@@ -151,7 +155,7 @@ adb -s "$SERIAL" shell npay-hw rf      # ic, msr, recover, identity
 
 ## Recovery
 
-If a write fails during installation, check which mode the device is in first. From fastbootd, `fastboot -s "$SERIAL" reboot bootloader` brings it back. The command below restores the stock system and vbmeta on slot A. In the window, choosing `restore` in step 7 does the same.
+If a write fails during installation, check which mode the device is in first. From fastbootd, `fastboot -s "$SERIAL" reboot bootloader` brings it back. The command below restores the stock system and vbmeta on slot A. In the window, choosing `restore` in step 6 does the same.
 
 ```sh
 $PY -m app.cli install_rom restore --serial "$SERIAL" --backups <session folder> --confirm "RESTORE-A:$SERIAL"

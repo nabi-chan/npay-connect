@@ -12,7 +12,7 @@
 
 네이버페이 결제 단말 **Npay Connect**(`s1551_public_combo`, MediaTek MT6768/MT6769)를 일반 Android 기기로 다시 쓰는 도구예요. 순정 커널과 vendor HAL은 그대로 두고, A 슬롯에 LineageOS GSI를 올린 뒤 카드 리더·LED를 다루는 하드웨어 서비스와 Kotlin SDK를 넣어요. 기본 버전은 LineageOS 23.2(Android 16)이고, 이전 버전 22.2(Android 15)도 고를 수 있어요.
 
-설치 도우미 창이 순정 백업, 부트로더 언락, ROM 빌드, 설치를 한 단계씩 안내하고, 멈춘 곳에서 이어 할 수 있어요. 명령 한 줄로 시작하고 따로 깔 것은 없어요.
+설치 도우미 창이 순정 백업, 부트로더 언락, ROM 설치를 한 단계씩 안내하고, 멈춘 곳에서 이어 할 수 있어요. ROM 빌드는 설치 단계와 따로 언제든 할 수 있어요. 명령 한 줄로 시작하고 따로 깔 것은 없어요.
 
 ![설치 도우미](docs/screenshots/main-ko-light.png)
 
@@ -55,8 +55,11 @@ irm https://raw.githubusercontent.com/nabi-chan/npay-connect/main/NpayConnect.ps
 | 3. 언락 전 백업 | Preloader에서 BROM·DA로 내려가 eMMC를 읽고 SHA256SUMS를 남겨요. 전체(USER 31GB, 약 80분)나 userdata를 뺀 범위 중에서 골라요 | 아니요 |
 | 4. 부트로더 언락 | seccfg에 언락 상태를 쓰고 bootloader에서 `unlocked=yes`를 확인해요. 이미 언락된 기기는 건너뛰어요 | **예** |
 | 5. 순정 백업 | A 슬롯 복구 파일을 만들고 세션을 `backups/npay-connect-<시리얼>.zip`으로 묶어 다시 읽어 검증해요 | 아니요 |
-| 6. ROM 빌드 | 빌드 옵션을 고르고 베이스 GSI를 받아 `builds/` 아래에 `system.img`를 만들어요 | 아니요 |
-| 7. ROM 설치 | 백업·이미지 해시를 확인하고 A 슬롯에 기록한 뒤 재부팅해요 | **예** |
+| 6. ROM 설치 | 설치할 빌드를 고르고(없으면 그 자리에서 빌드해요) 백업·이미지 해시를 확인한 뒤 A 슬롯에 기록하고 재부팅해요 | **예** |
+
+ROM 빌드는 설치 단계가 아니에요. 창 왼쪽 맨 아래의 'ROM 빌드' 메뉴나 터미널의 `app.cli build`로 기기 없이 언제든 만들고(빌드 옵션을 고르고 베이스 GSI를 받아 `builds/` 아래에 `system.img`를 만들어요), 6단계에서 만든 빌드 중 하나를 골라요. 시작 화면에서 'ROM만 빌드'를 골라도 돼요.
+
+![ROM 빌드 메뉴](docs/screenshots/builds-ko-light.png)
 
 기기에 쓰기 전에는 경고 대화상자(기본 '아니요')로 확인하고, 시리얼·백업 해시·bootloader 상태가 맞지 않으면 쓰지 않아요. 기기에 쓰는 동안에는 멈출 수 없어요. 설치 도우미는 재부팅까지만 하고, 기기 화면에 초기 설정이나 홈 화면이 뜨면 설치가 끝난 거예요. 각 단계의 원리와 손으로 하는 방법은 [작동 원리](docs/how-it-works.md)에 있어요.
 
@@ -99,7 +102,8 @@ irm https://raw.githubusercontent.com/nabi-chan/npay-connect/main/NpayConnect.ps
 PY=work/mtk-venv/bin/python        # Windows: work\mtk-venv\Scripts\python.exe
 $PY -m app.cli status              # 단계 상태와 남은 예상 시간
 $PY -m app.cli attach              # 켜진 창의 기록을 따라가며 질문에 답해요
-$PY -m app.cli from build          # 그 단계부터 (setup test dump unlock backup build install)
+$PY -m app.cli from install        # 그 단계부터 (setup test dump unlock backup install)
+$PY -m app.cli build              # 설치 단계와 따로 ROM을 하나 만들어요
 $PY -m app.cli --lang en status    # 영어로
 $PY -m app.cli install_rom probe --serial "$SERIAL"   # app/scripts의 스크립트를 직접
 ```
@@ -151,7 +155,7 @@ adb -s "$SERIAL" shell npay-hw rf      # ic, msr, recover, identity
 
 ## 복구
 
-설치 중에 쓰기가 실패하면 먼저 기기 모드를 확인하세요. fastbootd에 있으면 `fastboot -s "$SERIAL" reboot bootloader`로 돌아와요. 아래 명령은 A 슬롯의 순정 system과 vbmeta를 되돌려요. 창에서는 7단계에서 `restore`를 고르면 같은 일을 해요.
+설치 중에 쓰기가 실패하면 먼저 기기 모드를 확인하세요. fastbootd에 있으면 `fastboot -s "$SERIAL" reboot bootloader`로 돌아와요. 아래 명령은 A 슬롯의 순정 system과 vbmeta를 되돌려요. 창에서는 6단계에서 `restore`를 고르면 같은 일을 해요.
 
 ```sh
 $PY -m app.cli install_rom restore --serial "$SERIAL" --backups <세션 폴더> --confirm "RESTORE-A:$SERIAL"

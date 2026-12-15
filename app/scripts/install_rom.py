@@ -20,7 +20,7 @@ BACKUPS = {"emmc_user_full.bin": 31272730624, "emmc_boot1.bin": 4194304,
            "emmc_boot2.bin": 4194304, "seccfg-before.bin": None,
            "stock-system_a.img": None, "stock-vbmeta_a.bin": None,
            "lpdump-a.txt": None, "device.json": None}
-# 7단계의 install·update·restore는 언락 전 USER 원본을 쓰지 않는다. 원본은 3단계(SHA256SUMS를 쓸 때)와
+# 6단계(ROM 설치)의 install·update·restore는 언락 전 USER 원본을 쓰지 않는다. 원본은 3단계(SHA256SUMS를 쓸 때)와
 # 5단계(zip을 다시 읽어 대조할 때)에 해시로 확인했으므로 여기서는 크기만 본다. 나머지는 쓰기·복구에 쓰여 해시로 대조한다.
 SIZE_ONLY = {"emmc_user_full.bin"}
 # 해시 대조를 통과한 파일의 기록(세션 폴더, 점으로 시작해 백업 zip에는 들어가지 않는다). 크기·수정 시각·inode와

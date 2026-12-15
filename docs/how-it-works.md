@@ -2,7 +2,7 @@
 
 # Npay Connect에 LineageOS 23.2 올리기: 작동 원리와 손으로 하는 방법
 
-설치 도우미가 진행하는 7단계(의존성 설치 → 호스트 테스트 → 언락 전 백업 → 부트로더 언락 → 순정 백업 → ROM 빌드 → ROM 설치)가 어떤 원리로 돌아가는지, 실행기 없이 손으로는 어떻게 하는지 설명해요. 설치 도우미로 진행한다면 [README](../README.md)의 빠른 시작만 따라가면 돼요.
+설치 도우미가 진행하는 6단계(의존성 설치 → 호스트 테스트 → 언락 전 백업 → 부트로더 언락 → 순정 백업 → ROM 설치)와 그와 따로 하는 ROM 빌드가 어떤 원리로 돌아가는지, 실행기 없이 손으로는 어떻게 하는지 설명해요. 설치 도우미로 진행한다면 [README](../README.md)의 빠른 시작만 따라가면 돼요.
 
 단계마다 네 부분으로 나눠 적어요. **원리**, 스크립트의 **핵심 코드**, 직접 실행할 **명령**, 그리고 사람이 눈으로 봐야 하는 **반드시 확인할 것**이에요. 코드 블록은 `app/scripts/`의 스크립트를 읽기 좋게 줄인 발췌예요. 실제 실행은 스크립트(`python app/scripts/<이름>.py`)로 해요. **각 단계의 "반드시 확인할 것"을 모두 통과한 뒤에 다음 단계로 넘어가세요.** 판단 근거와 실패한 시도는 [시행착오 기록](trial-and-error.md)에 있어요.
 
@@ -49,7 +49,7 @@
 | **GSI** | 여러 기기에서 부팅하도록 만든 범용 system 이미지. 커널과 vendor(하드웨어 드라이버)는 순정 것을 그대로 두고 `system_a`만 바꿔요. |
 | **AVB, vbmeta** | 부팅할 때 각 파티션이 서명된 그대로인지 검사하는 장치. 바꾼 system으로 부팅하려면 vbmeta에 검증 해제 플래그를 넣어요. |
 | **SELinux 정책** | Android의 강제 접근 제어. 카드 리더 서비스가 UART와 LED에 접근하고 부팅 스크립트가 root로 돌 수 있도록, system 정책에 규칙(CIL)을 덧붙여요. |
-| **ext4** | GSI의 system 이미지 형식. 블록 그룹마다 블록·아이노드 비트맵과 아이노드 표가 있어요. 파일 내용은 extent로, 이름은 디렉터리 항목으로, SELinux 라벨은 확장 속성(xattr)으로 적혀요. 6단계에서 이 구조를 직접 고쳐요. |
+| **ext4** | GSI의 system 이미지 형식. 블록 그룹마다 블록·아이노드 비트맵과 아이노드 표가 있어요. 파일 내용은 extent로, 이름은 디렉터리 항목으로, SELinux 라벨은 확장 속성(xattr)으로 적혀요. ROM 빌드에서 이 구조를 직접 고쳐요. |
 
 ### 전체 흐름
 
@@ -59,8 +59,8 @@ flowchart TD
     S2 --> S3[3. 언락 전 백업<br>읽기만, 약 80분]
     S3 --> S4[4. 부트로더 언락<br>seccfg에 쓰기]
     S4 --> S5[5. 순정 백업<br>복구 파일과 zip]
-    S5 --> S6[6. ROM 빌드<br>호스트만]
-    S6 --> S7[7. ROM 설치<br>system_a, vbmeta_a, userdata<br>재부팅]
+    S5 --> S6[6. ROM 설치<br>system_a, vbmeta_a, userdata<br>재부팅]
+    B[ROM 빌드<br>호스트만, 단계와 따로 언제든] -.->|만든 빌드 중 고르기| S6
 ```
 
 | 단계 | 기기 상태 | 기기에 쓰는 것 | 걸리는 시간 |
@@ -70,10 +70,10 @@ flowchart TD
 | 3. 언락 전 백업 | Preloader → BROM | 없음 | 약 80분 (userdata를 빼면 더 짧아요) |
 | 4. 부트로더 언락 | Preloader → BROM, 확인은 bootloader | seccfg | 1분 + 확인 |
 | 5. 순정 백업 | 시리얼을 모를 때만 bootloader | 없음 | 10~20분 |
-| 6. ROM 빌드 | 필요 없음 | 없음 | 5분 안팎 |
-| 7. ROM 설치 | bootloader ↔ fastbootd | system_a, vbmeta_a, (`install`이면) userdata | 10분 안팎 + 첫 부팅 |
+| 6. ROM 설치 | bootloader ↔ fastbootd | system_a, vbmeta_a, (`install`이면) userdata | 10분 안팎 + 첫 부팅 |
+| ROM 빌드 (단계와 따로) | 필요 없음 | 없음 | 5분 안팎 |
 
-설치 도우미도 같은 순서로 진행해요. 단계나 오래 걸리는 작업이 끝날 때마다 `work/run-state.json`에 체크포인트를 남기고, 창의 '다음'은 체크포인트의 다음 단계 하나만 진행해요. 손으로 할 때는 어디까지 했는지 직접 적어 두세요.
+설치 도우미도 같은 순서로 진행해요. 단계나 오래 걸리는 작업이 끝날 때마다 `work/run-state.json`에 체크포인트를 남기고, 창의 '다음'은 체크포인트의 다음 단계 하나만 진행해요. ROM 빌드는 설치 단계가 아니에요. 창의 'ROM 빌드' 메뉴나 `app.cli build`로 기기 없이 언제든 만들고, 6단계에서 만든 빌드 중 하나를 골라요(없으면 그 자리에서 만들어요). 손으로 할 때는 6단계 전에 [ROM 빌드](#rom-빌드)로 이미지를 만들고, 어디까지 했는지 직접 적어 두세요.
 
 설치 도우미는 처음 열 때 시작 화면에서 언어와 산출물 폴더를 골라요. 산출물 폴더의 기본값은 `~/Documents/npay-connect`(환경 변수 `NPAY_OUTPUT_DIR`)이고, 프로그램 폴더 안은 고를 수 없어요. 그 아래에 세션 폴더(`sessions/`), 순정 백업 zip(`backups/`), ROM 빌드(`builds/`)를 둬요. 이 문서의 명령도 같은 배치를 써요.
 
@@ -231,7 +231,7 @@ JAVA_HOME="$TC/java/21.0.13.1+2/Contents/Home" \
 | 구성요소 | macOS | Linux (apt) | 쓰는 곳 |
 | --- | --- | --- | --- |
 | libusb | `brew install libusb` | `apt-get install libusb-1.0-0` | 3·4단계의 USB 통신 |
-| e2fsprogs | `brew install e2fsprogs` | `apt-get install e2fsprogs` | 6단계의 `e2fsck -fn` 검사 |
+| e2fsprogs | `brew install e2fsprogs` | `apt-get install e2fsprogs` | ROM 빌드의 `e2fsck -fn` 검사 |
 | C++ 컴파일러 | `xcode-select --install` | `apt-get install g++` | 2단계의 카드 코덱 테스트 |
 
 Homebrew는 `e2fsck`를 PATH 밖(`$(brew --prefix e2fsprogs)/sbin`)에 둬요. 설치 도우미와 `python -m app.cli`는 그 폴더를 알아서 찾지만, 손으로 할 때는 아래 [셸 변수](#셸-변수)에서 PATH에 넣어요.
@@ -622,7 +622,7 @@ SERIAL='fastboot devices에서 읽은 시리얼'
 1. GPT에서 `super` 파티션의 위치를 찾아요(`brom_unlock.gpt_partitions`).
 2. super 안의 LP geometry(시작 4KiB 뒤)를 읽어 메타데이터 크기를 알아내요. geometry 체크섬과 두 사본(4KiB, 8KiB 위치)이 같은지, 메타데이터 슬롯 0(A 슬롯)의 헤더와 테이블이 체크섬까지 맞는지 확인해요.
 3. 파티션·구간·그룹·블록 장치 테이블을 해석해 `system_a`의 구간을 이어 붙여요. zero 구간은 0으로 채워요. 이것이 순정 `stock-system_a.img`예요(이 기기에서 1,649,479,680바이트).
-4. 같은 테이블을 AOSP `lpdump`의 텍스트 형식으로 `lpdump-a.txt`에 적어요. 7단계의 `install_rom.py`는 여기서 `main_a` 그룹의 구성원과 한도, `system_a`의 순정 크기를 읽어요.
+4. 같은 테이블을 AOSP `lpdump`의 텍스트 형식으로 `lpdump-a.txt`에 적어요. 6단계의 `install_rom.py`는 여기서 `main_a` 그룹의 구성원과 한도, `system_a`의 순정 크기를 읽어요.
 5. 시리얼과 product를 `device.json`에 적어요. `install_rom.py`는 이 시리얼이 연결된 기기와 같을 때만 써요.
 6. 새 파일 세 개의 SHA-256을 `SHA256SUMS`에 덧붙여요.
 
@@ -709,9 +709,9 @@ zip에서 다시 시작할 때 설치 도우미는 세션 폴더 대신 zip을 �
 - `device.json`의 시리얼이 `fastboot devices`의 시리얼과 같아요.
 - 백업 zip을 다시 읽은 해시가 `SHA256SUMS`와 같아요. 검증한 zip은 다른 디스크에도 한 부 둬요. 설치가 끝날 때까지 세션 폴더는 지우지 마세요.
 
-## 6. ROM 빌드
+## ROM 빌드
 
-호스트에서만 하는 단계예요. 기기는 필요 없어요.
+설치 단계가 아니라 따로 하는 작업이에요. 설치 도우미에서는 창 왼쪽 맨 아래의 'ROM 빌드' 메뉴나 터미널의 `app.cli build`로 언제든 만들고, [6단계](#6-rom-설치)에서 만든 빌드 중 하나를 골라요. 빌드가 하나도 없으면 6단계가 그 자리에서 만든 뒤 이어서 설치해요. 호스트에서만 하는 작업이라 기기는 필요 없어요.
 
 ### 원리
 
@@ -750,7 +750,7 @@ zip에서 다시 시작할 때 설치 도우미는 세션 폴더 대신 zip을 �
 | `ro.build.version.sdk` / `release` | `36` / `16` | `35` / `15` |
 | `ro.adb.secure` | `1` (처음 연결할 때 기기에서 승인) | `0` |
 
-22.2와 23.2는 플랫폼 서명 키가 달라요. 버전을 바꿀 때는 userdata를 남기는 `update`가 아니라 `install`(userdata 포맷)을 써야 해요. `install_rom.py`는 세션 폴더의 설치 기록(`installed.json`)과 버전이 다르면 `update`를 멈추고, 설치 도우미는 그 전에 설치 방식을 다시 고르게 해요. 기록이 없으면 경고만 해요([7단계](#7-rom-설치)).
+22.2와 23.2는 플랫폼 서명 키가 달라요. 버전을 바꿀 때는 userdata를 남기는 `update`가 아니라 `install`(userdata 포맷)을 써야 해요. `install_rom.py`는 세션 폴더의 설치 기록(`installed.json`)과 버전이 다르면 `update`를 멈추고, 설치 도우미는 그 전에 설치 방식을 다시 고르게 해요. 기록이 없으면 경고만 해요([6단계](#6-rom-설치)).
 
 점검 앱과 홈 배치 APK의 서명 키는 `--hw-test-keystore`(기본 `work/keys/npay-hwtest.p12`, 암호는 옆의 `.pass`)예요. 없으면 처음 빌드할 때 `keytool`로 만들고 다음부터 같은 키를 써요. 따로 배포하는 점검 앱(`app/scripts/build_hwtest.py --out <파일>.apk`, 키는 `--keystore`)도 같은 키로 서명해야 ROM에 든 앱과 서로 업데이트돼요. 키를 잃으면 같은 패키지로 업데이트할 수 없으니 다른 곳에도 보관해요.
 
@@ -971,7 +971,7 @@ rm "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"   # 푼 베이스는 지
 - `npay-reader`, `npay-hardware-sdk.jar`, `npay-diag.jar`, `npay-launcher-layout.apk`
 - `npay-hwtest.apk` (`--hw-test include`일 때)
 
-7단계의 `install_rom.py`가 `manifest.json`으로 이미지를 다시 확인해요. 설치 도우미는 빌드 이름을 물어 `builds/<이름>`에 만들어요. 기본값은 23.2면 `npay-gapps`(Play를 빼면 `npay-vanilla`), 22.2면 뒤에 `-22.2`를 붙인 `npay-gapps-22.2`·`npay-vanilla-22.2`예요. 같은 이름이 있으면 뒤에 시각을 붙여요. 7단계는 빌드가 여럿이면 설치할 빌드를 물어요(기본값은 마지막으로 쓴 빌드).
+6단계의 `install_rom.py`가 `manifest.json`으로 이미지를 다시 확인해요. 설치 도우미는 빌드 이름을 물어 `builds/<이름>`에 만들어요. 기본값은 23.2면 `npay-gapps`(Play를 빼면 `npay-vanilla`), 22.2면 뒤에 `-22.2`를 붙인 `npay-gapps-22.2`·`npay-vanilla-22.2`예요. 같은 이름이 있으면 뒤에 시각을 붙여요. 6단계는 만든 빌드마다 하나씩과 맨 끝의 '새로 빌드하기…' 중에서 설치할 빌드를 물어요(기본값은 마지막으로 쓴 빌드). 빌드가 하나도 없으면 `빌드가 없어요. 지금 만들까요?`를 묻고, '빌드하기'를 고르면 그 자리에서 빌드한 뒤 이어서 설치해요.
 
 ### 반드시 확인할 것
 
@@ -983,7 +983,7 @@ rm "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"   # 푼 베이스는 지
 - 결과 `system.img`의 크기는 베이스의 EXT4 크기 그대로예요(옵션과 상관없어요). 23.2 GAPPS 20260524 베이스에서 3,391,889,408바이트, 22.2 GAPPS 20260105 베이스에서 3,287,355,392바이트예요. ext4img는 시각을 부모에서 물려받으므로, 같은 입력·옵션·서명 키면 이미지 해시도 같아요. `manifest.json`의 `system_sha256`과 대조해요.
 - 이미지의 남은 공간이 넉넉하지 않아요. 22.2 GAPPS 베이스에 키보드까지 넣었을 때 블록 2,176개(약 8.5MB)와 inode 71개가 남았어요. 23.2 베이스의 남은 공간은 기록하지 않았어요. 더 큰 파일을 넣으려면 이미지를 키우는 단계가 따로 필요해요.
 
-## 7. ROM 설치
+## 6. ROM 설치
 
 ### 원리
 
@@ -1001,7 +1001,7 @@ rm "$DL/gsi/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img"   # 푼 베이스는 지
 | 8. vbmeta | bootloader로 돌아와 상태를 다시 읽고, **같은 기기의 순정 vbmeta_a**에 검증 해제 플래그를 붙여 써요. `restore`는 플래그 없이 써요. | 서명되지 않은 system으로 부팅하게 해요. |
 | 9. 재부팅 | `fastboot reboot` | 첫 부팅은 사람이 화면으로 확인해요. |
 
-**백업 확인의 세부**: 언락 전 USER 원본(`emmc_user_full.bin`, 31GB)은 7단계에서 쓰지 않으므로 크기만 봐요. 해시는 3단계(`SHA256SUMS`를 쓸 때)와 5단계(zip을 다시 읽어 대조할 때)에서 확인했어요. 나머지 7개 파일은 해시를 대조해요. 통과한 파일은 크기·수정 시각·inode를 세션의 `.verified-sha256.json`에 남기고, 셋이 그대로면 다음에는 다시 읽지 않아요. 내용이 바뀌면서 이 셋이 그대로인 디스크 오류는 이 기록으로 잡지 못해요.
+**백업 확인의 세부**: 언락 전 USER 원본(`emmc_user_full.bin`, 31GB)은 6단계에서 쓰지 않으므로 크기만 봐요. 해시는 3단계(`SHA256SUMS`를 쓸 때)와 5단계(zip을 다시 읽어 대조할 때)에서 확인했어요. 나머지 7개 파일은 해시를 대조해요. 통과한 파일은 크기·수정 시각·inode를 세션의 `.verified-sha256.json`에 남기고, 셋이 그대로면 다음에는 다시 읽지 않아요. 내용이 바뀌면서 이 셋이 그대로인 디스크 오류는 이 기록으로 잡지 못해요.
 
 ### 핵심 코드
 
@@ -1154,7 +1154,7 @@ adb -s "$SERIAL" shell npay-hw identity       # 카드 리더 모듈 신원, 예
 
 ### 빌드 옵션이 기기에서 적용되는 방식
 
-init은 `templates/boot/npay-defaults.rc`에 따라 부팅 스크립트를 띄워요. 따로 읽는 설정 파일은 없고, 6단계에서 스크립트에 렌더링해 넣은 값을 써요.
+init은 `templates/boot/npay-defaults.rc`에 따라 부팅 스크립트를 띄워요. 따로 읽는 설정 파일은 없고, ROM 빌드 때 스크립트에 렌더링해 넣은 값을 써요.
 
 - 부팅이 끝나면(`sys.boot_completed=1`) `npay-adb`를 시작해요. 그다음 `init.svc.<앞 서비스>=stopped` 트리거로 `npay-keyboard`, `npay-defaults`를 차례로 시작해요. init이 스크립트를 기다리지 않게 `exec_start` 대신 `start`를 써요. 23.2에서 `npay-keyboard`의 `am force-stop`이 돌아오지 않아 init이 USB 설정을 적용하지 못한 일이 있었기 때문이에요. 지금은 그 호출을 `timeout 30`으로 감싸요.
 - `npay-usb`는 `sys.usb.config`가 바뀔 때마다 시작해요.
@@ -1168,7 +1168,7 @@ init은 `templates/boot/npay-defaults.rc`에 따라 부팅 스크립트를 띄�
 | USB-C 스위치 | `sys.usb.config`가 바뀔 때마다 | USB 기능에 `adb`가 있으면 `usbsel_device`를 장치 모드(1), 없으면 호스트 모드(0)로 둬요. 설정에서 USB 디버깅을 켜고 끄면 재부팅 없이 따라가요(`npay-usb`) |
 | 무선 ADB | 매 부팅 | `service.adb.tcp.port`를 0으로 두고, adbd가 이미 떠 있으면 다시 시작해요. 5555는 열리지 않아요(`npay-adb`) |
 | 하드웨어 점검 앱 (`--hw-test include`) | 빌드마다 한 번 | `pm install -r -g`로 일반 앱으로 설치하고 `npay_hwtest_build`에 남겨요. 사용자가 더 새 버전을 깔았으면 다운그레이드가 거부돼 그대로 남아요 |
-| 설정 마법사 건너뛰기 (`--setup skip`) | 초기 설정을 마치지 않은 기기에서 한 번 | 마법사를 완료 처리하고 끈 뒤 위 6단계 표의 항목을 꺼요 |
+| 설정 마법사 건너뛰기 (`--setup skip`) | 초기 설정을 마치지 않은 기기에서 한 번 | 마법사를 완료 처리하고 끈 뒤 위 [빌드 옵션](#빌드-옵션) 표의 `--setup`에 적은 항목을 꺼요 |
 | 화면 꺼짐 시간 | 옵션 묶음이 바뀔 때 한 번 | `screen_off_timeout`을 고른 값(ms, `never`는 `2147483647`)으로 맞춰요. `default`면 지금 값이 이 스크립트가 넣을 수 있는 값일 때만 `60000`으로 되돌려요 |
 | 키보드 | 옵션 묶음이 바뀔 때 한 번 | `npay-keyboard`가 고른 배열을 켠 설정 파일을 HeliBoard 데이터 폴더에 복사하고 소유자·라벨을 맞춰요. `npay-defaults`가 HeliBoard를 기본 키보드로 하고 AOSP 키보드를 꺼요 |
 
@@ -1196,8 +1196,8 @@ init은 `templates/boot/npay-defaults.rc`에 따라 부팅 스크립트를 띄�
 
 ## 이후
 
-- **새 빌드로 바꾸기**: 6단계로 새 이미지를 만들고, `adb reboot bootloader`(ADB가 열려 있을 때) 또는 어댑터를 다시 꽂고 `enter_fastboot.py`로 bootloader에 들어간 뒤 `install_rom.py update`를 해요. LineageOS 버전(22.2↔23.2)이나 서명 키가 다른 베이스(예: 20261207판)로 옮길 때는 `install`로 userdata까지 지워요.
-- **순정으로 되돌리기**: 백업 zip을 풀고 7단계의 [순정으로 되돌리기](#순정으로-되돌리기)를 따라요.
+- **새 빌드로 바꾸기**: [ROM 빌드](#rom-빌드)로 새 이미지를 만들고(설치 도우미는 'ROM 빌드' 메뉴나 `app.cli build`), `adb reboot bootloader`(ADB가 열려 있을 때) 또는 어댑터를 다시 꽂고 `enter_fastboot.py`로 bootloader에 들어간 뒤 `install_rom.py update`를 해요. LineageOS 버전(22.2↔23.2)이나 서명 키가 다른 베이스(예: 20261207판)로 옮길 때는 `install`로 userdata까지 지워요.
+- **순정으로 되돌리기**: 백업 zip을 풀고 6단계의 [순정으로 되돌리기](#순정으로-되돌리기)를 따라요.
 - **앱에서 카드 리더 쓰기**: `"$PY" app/scripts/build_sdk.py`로 `out/sdk/npay-hardware-sdk-2.0.0.jar`와 `-sources.jar`를 만들어 앱에 넣어요. 버전은 `sdk/VERSION`에서 읽고, 같은 입력이면 같은 jar가 나와요. 사용법은 [README](../README.md)의 Kotlin SDK 절에 있어요.
 
 ## 문제 해결
@@ -1215,7 +1215,7 @@ init은 `templates/boot/npay-defaults.rc`에 따라 부팅 스크립트를 띄�
 | crash 뒤 `Device disconnected` | mode 0이 아닌 crash를 보냈어요. `brom_unlock.py`처럼 mode 0만 써요. |
 | `enter_fastboot.py` 시간 초과 | 단말이 Android로 켜져 있으면 Preloader가 이미 지나갔어요. 어댑터를 뽑았다 꽂고, 화면이 꺼져 있으면 전원 버튼을 3초 이상 눌러요. |
 | Windows에서 Preloader나 fastboot 장치를 못 찾음 | WinUSB 드라이버가 그 모드에 묶이지 않았을 수 있어요. `work\drivers\winusb.log`를 보고 1단계의 `winusb.ps1`을 다시 돌려요. |
-| `build_rom.py`가 베이스를 모른다고 멈춤 | 크기나 SHA-256이 6단계 표의 다섯 베이스와 달라요. 아카이브를 다시 받아요. |
+| `build_rom.py`가 베이스를 모른다고 멈춤 | 크기나 SHA-256이 [재료 받기](#재료-받기) 표의 다섯 베이스와 달라요. 아카이브를 다시 받아요. |
 | `build_rom.py`가 `--play`나 `--lineage`가 베이스와 다르다고 멈춤 | 고른 옵션과 받은 베이스가 달라요. 옵션을 빼거나 맞는 베이스를 받아요. |
 | `ext4img`가 이미지 기능을 거절 | 지원하지 않는 ext4 기능(`metadata_csum` 등)이 있는 이미지예요. 이 과정은 표의 베이스만 다뤄요. |
 | macOS·Linux에서 `e2fsck`가 없다고 멈춤 | e2fsprogs를 설치하고 PATH에 `e2fsck`를 넣어요(Homebrew는 `$(brew --prefix e2fsprogs)/sbin`). |

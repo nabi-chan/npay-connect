@@ -4,7 +4,7 @@
 
 ## 한눈에 보기
 
-Npay Connect 결제 단말(MediaTek MT6768/MT6769)을 순정 백업 → 부트로더 언락 → LineageOS 23.2 GSI 빌드·설치로 바꾸는 도구예요. 흐름 하나(`app/core.py`)를 창(`app/gui.py`)과 터미널(`app/cli.py`)이 같이 써요. 기기를 다루는 일은 `app/scripts/`의 독립 스크립트가 하고 흐름은 그 스크립트를 하위 프로세스로 불러요. 개발할 때는 저장소에서 `./NpayConnect.sh`(Windows `powershell -ExecutionPolicy Bypass -File NpayConnect.ps1`)로 실행해요. `.git`이 있는 폴더는 설치를 마쳐도 지우지 않아요.
+Npay Connect 결제 단말(MediaTek MT6768/MT6769)을 순정 백업 → 부트로더 언락 → LineageOS 23.2 GSI 설치로 바꾸는 도구예요. GSI 빌드는 설치 단계와 따로 하는 작업이에요. 흐름 하나(`app/core.py`)를 창(`app/gui.py`)과 터미널(`app/cli.py`)이 같이 써요. 기기를 다루는 일은 `app/scripts/`의 독립 스크립트가 하고 흐름은 그 스크립트를 하위 프로세스로 불러요. 개발할 때는 저장소에서 `./NpayConnect.sh`(Windows `powershell -ExecutionPolicy Bypass -File NpayConnect.ps1`)로 실행해요. `.git`이 있는 폴더는 설치를 마쳐도 지우지 않아요.
 
 ```
 NpayConnect.sh / NpayConnect.ps1  ──(Python·venv 준비, 창을 백그라운드로)──▶  app/gui.py ─┐
@@ -18,17 +18,17 @@ work/mtk-venv/bin/python -m app.cli  ──(창이 켜져 있으면 app/session.
 | --- | --- |
 | `NpayConnect.sh` | macOS·Linux 실행기. 파이프로 실행하면(`curl … \| sh`) 설치 모드로 main 압축본을 `NPAY_HOME`(기본 `~/npay-connect`)에 풀고 `.npay-installed`를 남겨요. 그다음 `app/toolchain.lock`의 Python을 받아 확인하고 `work/mtk-venv`를 만든 뒤 창을 nohup으로 띄워요 |
 | `NpayConnect.ps1` | Windows 실행기(PowerShell 5.1, ASCII 전용으로 한국어 문구는 base64, CRLF). `irm … \| iex`면 `C:\npay-connect`에 설치하고, 같은 일을 한 뒤 창을 pythonw로 띄워요 |
-| `app/core.py` | 설치 흐름(`Flow`). 7단계(setup test dump unlock backup build install) 상수와 2~7단계, 체크포인트(`work/run-state.json`), 시작 단계 계획, 예상 시간, 원라인 설치본 삭제 표시. `Runner`와 `SetupTools`를 상속해요 |
+| `app/core.py` | 설치 흐름(`Flow`). 6단계(setup test dump unlock backup install) 상수와 2~6단계, 설치 단계와 따로 하는 ROM 빌드(`run_build`, 6단계는 만든 빌드 중 고르거나 없으면 그 자리에서 빌드), 체크포인트(`work/run-state.json`), 시작 단계 계획, 예상 시간, 원라인 설치본 삭제 표시. `Runner`와 `SetupTools`를 상속해요 |
 | `app/runner.py` | 명령 실행(`Runner`): 하위 프로세스 출력과 진행도·남은 시간, sudo 암호, 다운로드(SHA-256 대조), 디스크 공간, 기기 쓰기 경고 확인. `fmt_dur`·`fmt_bytes`·`Progress` |
 | `app/setup_tools.py` | 1단계 의존성(`SetupTools`): 도구 점검표, `toolchain.lock`의 도구 받기·풀기, 패키지 관리자 설치, venv, Android SDK, Windows WinUSB |
 | `app/build_options.py` | ROM 빌드 옵션(`BUILD_OPTIONS`), 베이스 GSI 배포판(`GSI_RELEASES`), HeliBoard 주소, 키보드 언어 |
 | `app/folders.py` | 산출물 폴더와 도구·다운로드 폴더 확인·변경(`GSI_DIR`, `IME_APK`를 바꿔서 `folders.GSI_DIR`처럼 읽어요), 원라인 설치본 자동 삭제(프로그램 폴더와 임시 작업 폴더) |
 | `app/ui.py` | 흐름과 화면 사이의 약속(`UI` 메서드, `Option`, `Abort`, `Cancelled`). 흐름은 이 메서드로만 사용자와 주고받아요 |
-| `app/gui.py` | PySide6 창(`python -m app.gui`). 작업 스레드(`Worker`, `GuiUI`), 시작 화면(언어·산출물 폴더), 단계 레일(상태만), 오른쪽 아래 '다음'(한 단계씩)/'멈춤'(진행 중) 버튼과 왼쪽 아래 '이전'(체크포인트 한 단계 앞으로), 전체 진행 막대와 그 아래 작업 막대(진행률을 아는 작업 동안만, 스크립트는 `NPAY_PROGRESS=1`일 때 `@@npay-progress <완료> <전체>` 줄로 알림), 다시 열 때 계속할지 묻기, 질문을 대화상자로 묻기, 세션 서버 연결, 창 기록(`work/logs/window-*.log`) |
+| `app/gui.py` | PySide6 창(`python -m app.gui`). 작업 스레드(`Worker`, `GuiUI`), 시작 화면(언어·산출물 폴더, '단말에 설치'/'ROM만 빌드' 선택), 왼쪽 레일(6단계 상태, 맨 아래 전체 진행과 빌드 개수 배지가 붙은 'ROM 빌드' 메뉴), 'ROM 빌드' 페이지(빌드 카드 목록, '새로 빌드'), 오른쪽 작업 영역(단계 배지·제목·시간, 작업 카드(작업 이름, 속도·남은 시간이나 경과 시간, 막대는 진행률을 아는 작업이면 그 값이고 모르면 경과 / 예상. 스크립트는 `NPAY_PROGRESS=1`일 때 `@@npay-progress <완료> <전체>` 줄로 알림), '지금 할 일', 기록), 아래 버튼('초기화'(쉬는 중에만, 진행 기록을 지우고 시작 화면으로), '이전'(체크포인트 한 단계 앞으로), '다음'(한 단계씩)/'멈춤'(진행 중)), 다시 열 때 계속할지 묻기, 질문을 대화상자로 묻기, 세션 서버 연결, 창 기록(`work/logs/window-*.log`) |
 | `app/gui_theme.py` | 창의 테마: 색 토큰(`THEMES`, 내용만 바꾸는 `TOKENS`), 글꼴, 스타일시트·팔레트, 앱 표시·알림·단계 상태 아이콘 그리기 |
-| `app/gui_widgets.py` | 창의 작은 부품: 기록의 <임시 폴더> 링크, 줄바꿈 라벨, 기록 칸, 버튼, 드롭다운, 진행 막대, 단계 목록 그리기, '지금 할 일' 패널 |
+| `app/gui_widgets.py` | 창의 작은 부품: 기록의 <임시 폴더> 링크, 줄바꿈 라벨, 기록 칸, 버튼, 체크박스, 드롭다운, 진행 막대, 단계 목록 그리기, 'ROM 빌드' 메뉴 버튼, '지금 할 일' 패널 |
 | `app/gui_dialogs.py` | 창의 대화상자(알림·예/아니요와 기기 쓰기 경고, 선택, 다중 선택, 빌드 옵션, 경로, 한 줄 입력)와 세션 질문 변환(`describe_question`, `check_answer`) |
-| `app/cli.py` | 터미널 화면. 창 세션이 켜져 있으면 그 세션의 클라이언트가 돼요(status, attach, answer, resume, restart, from, setup, stop) |
+| `app/cli.py` | 터미널 화면. 창 세션이 켜져 있으면 그 세션의 클라이언트가 돼요(status, attach, answer, resume, restart, from, setup, test, build, stop) |
 | `app/session.py` | 창 ↔ CLI 연결. `multiprocessing.connection`(posix 소켓, Windows 명명 파이프)과 인증 키, `work/gui-session.json` |
 | `app/env.py` | 도구 점검표(실제로 실행되는지 확인), PATH 설정, Android 도구 찾기, Windows WinUSB 판정 |
 | `app/toolchain.py`, `app/toolchain.lock` | 임시 작업 폴더 위치(`NPAY_TEMP` → `work/temp-root` → OS 임시 폴더의 `npay-connect/`)와, 고정 URL·SHA-256으로 도구를 그 `toolchain/`에 받아 풀기 |

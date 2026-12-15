@@ -2,7 +2,7 @@
 
 # Putting LineageOS 23.2 on the Npay Connect: how it works and how to do it by hand
 
-This explains how the installer's seven steps (dependencies → host tests → pre-unlock backup → bootloader unlock → stock backup → ROM build → ROM install) work, and how to do them by hand without the launcher. If you use the installer, the quick start in the [README](../README.en.md) is all you need.
+This explains how the installer's six steps (dependencies → host tests → pre-unlock backup → bootloader unlock → stock backup → ROM install) and the separate ROM build work, and how to do them by hand without the launcher. If you use the installer, the quick start in the [README](../README.en.md) is all you need.
 
 Each step has four parts: the **principle**, the **core code** from the scripts, the **commands** to run yourself, and a **must check** list of things a person has to look at. The code blocks are trimmed excerpts of the scripts in `app/scripts/` for reading; the actual work is done by the scripts (`python app/scripts/<name>.py`). **Pass every item in a step's "must check" list before moving on to the next step.** The reasoning behind decisions and the failed attempts are in the [trial-and-error log](trial-and-error.en.md).
 
@@ -49,7 +49,7 @@ Check the model on the label before you start. In later steps the scripts also s
 | **GSI** | A generic system image built to boot on many devices. The kernel and vendor (hardware drivers) stay stock and only `system_a` changes. |
 | **AVB, vbmeta** | The mechanism that checks at boot that each partition is exactly as signed. Booting a modified system needs the verification-disable flags in vbmeta. |
 | **SELinux policy** | Android's mandatory access control. Rules (CIL) are appended to the system policy so the card reader service can reach the UART and LEDs and the boot scripts can run as root. |
-| **ext4** | The format of the GSI system image. Each block group has block and inode bitmaps and an inode table. File contents are recorded as extents, names as directory entries, and SELinux labels as extended attributes (xattrs). Step 6 edits this structure directly. |
+| **ext4** | The format of the GSI system image. Each block group has block and inode bitmaps and an inode table. File contents are recorded as extents, names as directory entries, and SELinux labels as extended attributes (xattrs). The ROM build edits this structure directly. |
 
 ### Overall flow
 
@@ -59,8 +59,8 @@ flowchart TD
     S2 --> S3[3. Pre-unlock backup<br>read only, about 80 min]
     S3 --> S4[4. Bootloader unlock<br>writes seccfg]
     S4 --> S5[5. Stock backup<br>recovery files and zip]
-    S5 --> S6[6. ROM build<br>host only]
-    S6 --> S7[7. ROM install<br>system_a, vbmeta_a, userdata<br>reboot]
+    S5 --> S6[6. ROM install<br>system_a, vbmeta_a, userdata<br>reboot]
+    B[ROM build<br>host only, any time, separate from the steps] -.->|pick one of the builds| S6
 ```
 
 | Step | Device state | Written to the device | Time |
@@ -70,10 +70,10 @@ flowchart TD
 | 3. Pre-unlock backup | Preloader → BROM | Nothing | About 80 min (shorter without userdata) |
 | 4. Bootloader unlock | Preloader → BROM, checked in the bootloader | seccfg | 1 min + checks |
 | 5. Stock backup | Bootloader only if the serial is unknown | Nothing | 10 to 20 min |
-| 6. ROM build | Not needed | Nothing | About 5 min |
-| 7. ROM install | bootloader ↔ fastbootd | system_a, vbmeta_a, userdata (for `install`) | About 10 min + first boot |
+| 6. ROM install | bootloader ↔ fastbootd | system_a, vbmeta_a, userdata (for `install`) | About 10 min + first boot |
+| ROM build (separate from the steps) | Not needed | Nothing | About 5 min |
 
-The installer runs the same order. It leaves a checkpoint in `work/run-state.json` whenever a step or a long task finishes, and the window's "Next" runs only the one step after the checkpoint. By hand, keep your own notes on how far you got.
+The installer runs the same order. It leaves a checkpoint in `work/run-state.json` whenever a step or a long task finishes, and the window's "Next" runs only the one step after the checkpoint. The ROM build is not an install step. Make builds at any time without the device from the window's 'ROM builds' menu or with `app.cli build`, and step 6 picks one of them (or builds one on the spot if there is none). By hand, make the image with the [ROM build](#rom-build) before step 6, and keep your own notes on how far you got.
 
 The first time the installer opens, its start screen asks for the language and the output folder. The output folder defaults to `~/Documents/npay-connect` (environment variable `NPAY_OUTPUT_DIR`), and a folder inside the program folder cannot be chosen. Session folders (`sessions/`), stock backup zips (`backups/`) and ROM builds (`builds/`) go under it. The commands in this document use the same layout.
 
@@ -231,7 +231,7 @@ If the third line does not print `ok`, libusb was not found.
 | Component | macOS | Linux (apt) | Used for |
 | --- | --- | --- | --- |
 | libusb | `brew install libusb` | `apt-get install libusb-1.0-0` | USB access in steps 3 and 4 |
-| e2fsprogs | `brew install e2fsprogs` | `apt-get install e2fsprogs` | The `e2fsck -fn` check in step 6 |
+| e2fsprogs | `brew install e2fsprogs` | `apt-get install e2fsprogs` | The `e2fsck -fn` check in the ROM build |
 | C++ compiler | `xcode-select --install` | `apt-get install g++` | The card codec tests in step 2 |
 
 Homebrew puts `e2fsck` outside the PATH (`$(brew --prefix e2fsprogs)/sbin`). The installer and `python -m app.cli` find that folder on their own; by hand, add it to the PATH in [shell variables](#shell-variables) below.
@@ -622,7 +622,7 @@ Install and recovery use only the parts of the 31 GB copy that slot A needs. Tho
 1. Find the position of the `super` partition in the GPT (`brom_unlock.gpt_partitions`).
 2. Read the LP geometry inside super (4 KiB after the start) to get the metadata size. Check the geometry checksum, that the two copies (at 4 KiB and 8 KiB) match, and that the header and tables of metadata slot 0 (slot A) are correct including checksums.
 3. Parse the partition, extent, group and block device tables and concatenate the extents of `system_a`. Zero extents are filled with zeros. This is the stock `stock-system_a.img` (1,649,479,680 bytes on this device).
-4. Write the same tables to `lpdump-a.txt` in AOSP `lpdump` text format. In step 7, `install_rom.py` reads the members and limit of the `main_a` group and the stock size of `system_a` from it.
+4. Write the same tables to `lpdump-a.txt` in AOSP `lpdump` text format. In step 6, `install_rom.py` reads the members and limit of the `main_a` group and the stock size of `system_a` from it.
 5. Write the serial and product to `device.json`. `install_rom.py` writes only when this serial matches the connected device.
 6. Append the SHA-256 of the three new files to `SHA256SUMS`.
 
@@ -709,9 +709,9 @@ When resuming from a zip, the installer takes the zip instead of a session folde
 - The serial in `device.json` matches the serial in `fastboot devices`.
 - The hash of the backup zip read back matches `SHA256SUMS`. Keep another copy of the verified zip on a different disk. Do not delete the session folder until installation is finished.
 
-## 6. ROM build
+## ROM build
 
-This step runs on the host only. No device is needed.
+This is not an install step but a separate task. In the installer, make builds at any time from the 'ROM builds' menu at the bottom of the window's left rail or with `app.cli build` in a terminal, and [step 6](#6-rom-install) picks one of them. If there are no builds at all, step 6 builds one on the spot and then continues the install. It runs on the host only; no device is needed.
 
 ### Principle
 
@@ -750,7 +750,7 @@ Values that differ by version are in `Reference` (`REFERENCES`) in `build_rom.py
 | `ro.build.version.sdk` / `release` | `36` / `16` | `35` / `15` |
 | `ro.adb.secure` | `1` (approve on the device at first connection) | `0` |
 
-22.2 and 23.2 have different platform signing keys. When changing versions, use `install` (formats userdata), not `update`, which keeps userdata. `install_rom.py` stops an `update` whose version differs from the install record in the session folder (`installed.json`), and the installer asks for the mode again before that. Without a record it only warns ([step 7](#7-rom-install)).
+22.2 and 23.2 have different platform signing keys. When changing versions, use `install` (formats userdata), not `update`, which keeps userdata. `install_rom.py` stops an `update` whose version differs from the install record in the session folder (`installed.json`), and the installer asks for the mode again before that. Without a record it only warns ([step 6](#6-rom-install)).
 
 The test app and home layout APK are signed with `--hw-test-keystore` (default `work/keys/npay-hwtest.p12`, password in the `.pass` file next to it). If it does not exist, the first build creates it with `keytool` and later builds reuse it. A separately distributed test app (`app/scripts/build_hwtest.py --out <file>.apk`, key with `--keystore`) must be signed with the same key so it and the app in the ROM can update each other. If you lose the key, you cannot update the same package, so keep a copy elsewhere.
 
@@ -971,7 +971,7 @@ The script builds in a temporary folder next to the result folder and renames it
 - `npay-reader`, `npay-hardware-sdk.jar`, `npay-diag.jar`, `npay-launcher-layout.apk`
 - `npay-hwtest.apk` (with `--hw-test include`)
 
-In step 7, `install_rom.py` checks the image again with `manifest.json`. The installer asks for a build name and creates it in `builds/<name>`. The default is `npay-gapps` for 23.2 (`npay-vanilla` without Play), and for 22.2 the same with `-22.2` appended: `npay-gapps-22.2` or `npay-vanilla-22.2`. If the name already exists, a timestamp is appended. If there are several builds, step 7 asks which one to install (the default is the build used last).
+In step 6, `install_rom.py` checks the image again with `manifest.json`. The installer asks for a build name and creates it in `builds/<name>`. The default is `npay-gapps` for 23.2 (`npay-vanilla` without Play), and for 22.2 the same with `-22.2` appended: `npay-gapps-22.2` or `npay-vanilla-22.2`. If the name already exists, a timestamp is appended. Step 6 asks which build to install, offering one option per existing build plus 'Build a new one…' at the end (the default is the build used last). If there are no builds at all, it asks `There are no builds. Make one now?`, and choosing 'Build' builds one on the spot and continues the install.
 
 ### Must check
 
@@ -983,7 +983,7 @@ In step 7, `install_rom.py` checks the image again with `manifest.json`. The ins
 - The resulting `system.img` is exactly the base's EXT4 size (regardless of options): 3,391,889,408 bytes from the 23.2 GAPPS 20260524 base and 3,287,355,392 bytes from the 22.2 GAPPS 20260105 base. ext4img inherits timestamps from the parent, so the same inputs, options and signing key give the same image hash. Compare with `system_sha256` in `manifest.json`.
 - There is not much free space left in the image. With the keyboard added to the 22.2 GAPPS base, 2,176 blocks (about 8.5 MB) and 71 inodes were left. The free space of the 23.2 base was not recorded. Adding larger files would need a separate step that grows the image.
 
-## 7. ROM install
+## 6. ROM install
 
 ### Principle
 
@@ -1001,7 +1001,7 @@ In step 7, `install_rom.py` checks the image again with `manifest.json`. The ins
 | 8. vbmeta | Go back to the bootloader, read the state again, and write **this device's stock vbmeta_a** with the verification-disable flags. `restore` writes it without the flags. | Lets the unsigned system boot. |
 | 9. Reboot | `fastboot reboot` | A person checks the first boot on the screen. |
 
-**Backup check details**: the pre-unlock USER original (`emmc_user_full.bin`, 31 GB) is not used in step 7, so only its size is checked. Its hash was checked in step 3 (when `SHA256SUMS` was written) and step 5 (when the zip was read back and compared). The other 7 files are hash-checked. For files that pass, the size, modification time and inode are kept in the session's `.verified-sha256.json`, and if all three are unchanged the file is not read again next time. A disk error that changes the contents while keeping these three is not caught by this record.
+**Backup check details**: the pre-unlock USER original (`emmc_user_full.bin`, 31 GB) is not used in step 6, so only its size is checked. Its hash was checked in step 3 (when `SHA256SUMS` was written) and step 5 (when the zip was read back and compared). The other 7 files are hash-checked. For files that pass, the size, modification time and inode are kept in the session's `.verified-sha256.json`, and if all three are unchanged the file is not read again next time. A disk error that changes the contents while keeping these three is not caught by this record.
 
 ### Core code
 
@@ -1154,7 +1154,7 @@ Values worth checking and what to expect:
 
 ### How the build options apply on the device
 
-init starts the boot scripts according to `templates/boot/npay-defaults.rc`. There is no separate settings file to read; the scripts use the values rendered into them in step 6.
+init starts the boot scripts according to `templates/boot/npay-defaults.rc`. There is no separate settings file to read; the scripts use the values rendered into them during the ROM build.
 
 - When boot completes (`sys.boot_completed=1`), init starts `npay-adb`. Then `init.svc.<previous service>=stopped` triggers start `npay-keyboard` and `npay-defaults` in turn. `start` is used instead of `exec_start` so init does not wait for the scripts. That is because on 23.2, `am force-stop` in `npay-keyboard` once never returned and init could not apply the USB configuration. That call is now wrapped in `timeout 30`.
 - `npay-usb` starts whenever `sys.usb.config` changes.
@@ -1168,7 +1168,7 @@ init starts the boot scripts according to `templates/boot/npay-defaults.rc`. The
 | USB-C switch | Whenever `sys.usb.config` changes | With `adb` among the USB functions, `usbsel_device` goes to device mode (1); otherwise host mode (0). Turning USB debugging on or off in Settings takes effect without a reboot (`npay-usb`) |
 | Wireless ADB | Every boot | Sets `service.adb.tcp.port` to 0 and restarts adbd if it is already running. 5555 never opens (`npay-adb`) |
 | Hardware test app (`--hw-test include`) | Once per build | Installs it as a regular app with `pm install -r -g` and records `npay_hwtest_build`. If the user installed a newer version, the downgrade is refused and that version stays |
-| Skipping the setup wizard (`--setup skip`) | Once, on a device that has not finished initial setup | Marks the wizards complete, disables them, and turns off the items in the step 6 table above |
+| Skipping the setup wizard (`--setup skip`) | Once, on a device that has not finished initial setup | Marks the wizards complete, disables them, and turns off the items listed for `--setup` in the [build options](#build-options) table above |
 | Screen timeout | Once whenever the set of options changes | Sets `screen_off_timeout` to the chosen value (ms; `never` is `2147483647`). With `default`, it returns it to `60000` only if the current value is one this script can set |
 | Keyboard | Once whenever the set of options changes | `npay-keyboard` copies the settings file with the chosen layouts enabled into HeliBoard's data folder and fixes its owner and label. `npay-defaults` makes HeliBoard the default keyboard and disables the AOSP keyboard |
 
@@ -1196,8 +1196,8 @@ When you choose `always`, the installer asks again with a warning, and if you de
 
 ## Afterwards
 
-- **Switching to a new build**: make a new image with step 6, get into the bootloader with `adb reboot bootloader` (if ADB is open) or by replugging the adapter and running `enter_fastboot.py`, then run `install_rom.py update`. When moving to a different LineageOS version (22.2↔23.2) or a base with a different signing key (e.g. the 20261207 release), use `install` and wipe userdata too.
-- **Going back to stock**: unpack the backup zip and follow [going back to stock](#going-back-to-stock) in step 7.
+- **Switching to a new build**: make a new image with the [ROM build](#rom-build) (in the installer, the 'ROM builds' menu or `app.cli build`), get into the bootloader with `adb reboot bootloader` (if ADB is open) or by replugging the adapter and running `enter_fastboot.py`, then run `install_rom.py update`. When moving to a different LineageOS version (22.2↔23.2) or a base with a different signing key (e.g. the 20261207 release), use `install` and wipe userdata too.
+- **Going back to stock**: unpack the backup zip and follow [going back to stock](#going-back-to-stock) in step 6.
 - **Using the card reader from an app**: `"$PY" app/scripts/build_sdk.py` builds `out/sdk/npay-hardware-sdk-2.0.0.jar` and `-sources.jar` for your app. The version comes from `sdk/VERSION`, and the same input gives the same jar. Usage is in the Kotlin SDK section of the [README](../README.en.md).
 
 ## Troubleshooting
@@ -1215,7 +1215,7 @@ This lists only what you commonly hit when working by hand. Fixes for each messa
 | `Device disconnected` after a crash | A crash with a mode other than 0 was sent. Use mode 0 only, as `brom_unlock.py` does. |
 | `enter_fastboot.py` times out | If the terminal is booted into Android, the Preloader has already passed. Unplug and replug the adapter, and if the screen is off, hold the power button for 3 seconds or more. |
 | The Preloader or fastboot device is not found on Windows | The WinUSB driver may not be bound to that mode. Look at `work\drivers\winusb.log` and rerun `winusb.ps1` from step 1. |
-| `build_rom.py` stops saying it does not know the base | Its size or SHA-256 differs from the five bases in the step 6 table. Download the archive again. |
+| `build_rom.py` stops saying it does not know the base | Its size or SHA-256 differs from the five bases in the [getting the inputs](#getting-the-inputs) table. Download the archive again. |
 | `build_rom.py` stops saying `--play` or `--lineage` differs from the base | The chosen option and the downloaded base differ. Drop the option or download the matching base. |
 | `ext4img` refuses an image feature | The image has an unsupported ext4 feature (`metadata_csum` and so on). This process handles only the bases in the table. |
 | Stops on macOS or Linux saying `e2fsck` is missing | Install e2fsprogs and put `e2fsck` on the PATH (for Homebrew, `$(brew --prefix e2fsprogs)/sbin`). |

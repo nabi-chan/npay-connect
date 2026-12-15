@@ -37,7 +37,7 @@ ADB가 켜져 있으면 같은 네트워크의 누구나 승인 없이 root 셸�
 
 ## 빌드하기
 
-보통은 설치 흐름의 6단계(`python -m app.cli from build`)로 해요. 손으로 할 때는:
+보통은 설치 단계와 따로 `python -m app.cli build`나 창의 'ROM 빌드' 메뉴로 해요. 6단계 ROM 설치는 만든 빌드 중 하나를 고르고, 없으면 그 자리에서 빌드해요. 손으로 할 때는:
 
 ```sh
 python app/scripts/build_rom.py --base <임시 작업 폴더>/downloads/gsi/<베이스>.img --out out/npay-gapps \

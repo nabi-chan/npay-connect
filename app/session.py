@@ -131,6 +131,9 @@ class Server:
 
     def _remove_stale(self):
         self.session_file.unlink(missing_ok=True)
+        self._unlink_socket()
+
+    def _unlink_socket(self):
         if FAMILY == "AF_UNIX":
             Path(self.address).unlink(missing_ok=True)
 
@@ -180,7 +183,14 @@ class Server:
         if not self.running:
             return
         self.running = False
+        self._stop_accepting()
+        data = read_session(self.session_file)
+        if data and data.get("pid") == os.getpid():
+            self.session_file.unlink(missing_ok=True)
+        self._unlink_socket()
 
+    def _stop_accepting(self):
+        """수락 스레드를 끝내고 리스너를 닫는다."""
         def wake():  # 막혀 있는 accept()를 깨운다. 수락 스레드가 이미 끝났으면 아래 close()가 이 연결을 끊는다.
             try:
                 _connect(self.address, FAMILY, authkey=self.authkey).close()
@@ -197,11 +207,6 @@ class Server:
         waker.join(2)
         if self.thread:
             self.thread.join(5)
-        data = read_session(self.session_file)
-        if data and data.get("pid") == os.getpid():
-            self.session_file.unlink(missing_ok=True)
-        if FAMILY == "AF_UNIX":
-            Path(self.address).unlink(missing_ok=True)
 
 
 class Client:

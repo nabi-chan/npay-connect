@@ -130,7 +130,7 @@ Still to do: tests with real cards (RF tag, IC card, magnetic stripe), running e
 python app/scripts/build_sdk.py     # out/sdk/npay-hardware-sdk-<version>.jar, -sources.jar
 ```
 
-Put the jar in your app's `libs/` and add `implementation(files("libs/npay-hardware-sdk-2.0.0.jar"))`. Any app on the device can open the reader socket (SDK sandboxes and isolated processes excepted). Replies are only summaries such as type and length, never card data, but another app can change the LEDs or hold the reader (`BUSY`) and get in the way of a payment app. From SDK 2.0.0 the identity reply carries the model, so an app with the 1.0.0 jar misreads the identity on a new ROM.
+Put the jar in your app's `libs/` and add `implementation(files("libs/npay-hardware-sdk-1.0.0.jar"))`. Any app on the device can open the reader socket (SDK sandboxes and isolated processes excepted). Replies are only summaries such as type and length, never card data, but another app can change the LEDs or hold the reader (`BUSY`) and get in the way of a payment app. From SDK 2.0.0 the identity reply carries the model, so an app with the 1.0.0 jar misreads the identity on a new ROM.
 
 ```kotlin
 import kr.npay.connect.LedZone

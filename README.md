@@ -130,7 +130,7 @@ $PY -m app.cli install_rom probe --serial "$SERIAL"   # app/scripts의 스크립
 python app/scripts/build_sdk.py     # out/sdk/npay-hardware-sdk-<버전>.jar, -sources.jar
 ```
 
-앱의 `libs/`에 jar를 넣고 `implementation(files("libs/npay-hardware-sdk-2.0.0.jar"))`를 추가해요. 기기의 앱이면 누구나 리더 소켓을 열 수 있어요(SDK 샌드박스·격리 프로세스는 제외). 응답은 카드 내용이 아니라 종류·길이 같은 요약뿐이지만, 다른 앱이 LED를 바꾸거나 리더를 붙잡아(`BUSY`) 결제 앱을 방해할 수는 있어요. SDK 2.0.0부터 신원 응답에 모델이 실려서, 1.0.0 jar를 넣은 앱은 새 ROM에서 신원을 잘못 읽어요.
+앱의 `libs/`에 jar를 넣고 `implementation(files("libs/npay-hardware-sdk-1.0.0.jar"))`를 추가해요. 기기의 앱이면 누구나 리더 소켓을 열 수 있어요(SDK 샌드박스·격리 프로세스는 제외). 응답은 카드 내용이 아니라 종류·길이 같은 요약뿐이지만, 다른 앱이 LED를 바꾸거나 리더를 붙잡아(`BUSY`) 결제 앱을 방해할 수는 있어요. SDK 2.0.0부터 신원 응답에 모델이 실려서, 1.0.0 jar를 넣은 앱은 새 ROM에서 신원을 잘못 읽어요.
 
 ```kotlin
 import kr.npay.connect.LedZone

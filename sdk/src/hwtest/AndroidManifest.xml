@@ -12,29 +12,19 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.NFC" />
 
     <application
         android:label="Npay 하드웨어 점검"
         android:icon="@android:drawable/sym_def_app_icon"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
         android:allowBackup="false">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".AudioActivity" android:exported="false" />
-        <activity android:name=".WirelessActivity" android:exported="false" />
-        <activity android:name=".CellularActivity" android:exported="false" />
-        <activity android:name=".SensorsActivity" android:exported="false" />
-        <activity android:name=".CameraActivity" android:exported="false" />
-        <activity android:name=".ScreenActivity" android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
-        <activity android:name=".TouchActivity" android:exported="false" />
-        <activity android:name=".ReaderActivity" android:exported="false" />
     </application>
 </manifest>

@@ -723,7 +723,7 @@ zip에서 다시 시작할 때 설치 도우미는 세션 폴더 대신 zip을 �
 - **부팅 뒤 기본값**: `/system/bin/`의 셸 스크립트 네 개(`npay-adb`, `npay-keyboard`, `npay-defaults`, `npay-usb`). 빌드 옵션은 스크립트 맨 위에 값으로 들어가요([빌드 옵션이 기기에서 적용되는 방식](#빌드-옵션이-기기에서-적용되는-방식)).
 - **홈 화면 기본 배치**: `/system/app/NpayLauncherLayout/NpayLauncherLayout.apk`. `templates/launcher`의 배치 XML만 든 코드 없는 APK예요. 런처(Trebuchet)는 `PARTNER_CUSTOMIZATION`을 받는 시스템 앱의 `partner_default_layout`을 배치가 비어 있을 때(새 설치, 초기화, 런처 데이터 지우기)만 읽어요. 이미 배치가 있는 기기는 `update`해도 그대로예요.
 - **키보드(선택)**: 베이스의 AOSP 키보드에는 한국어 배열이 없어요. 그래서 HeliBoard 4.2(GPL-3.0)를 시스템 앱으로 넣고, 고른 언어의 배열을 켜 둔 설정 파일을 같이 넣어요.
-- **하드웨어 점검 앱(선택)**: 넣으면 APK를 파일로만 두고, 부팅 뒤 `npay-defaults`가 일반 앱으로 설치해요.
+- **하드웨어 점검 앱(선택)**: 넣으면 APK를 파일로만 두고, 부팅 뒤 `npay-defaults`가 일반 앱으로 설치해요. 소스는 `sdk/src/hwtest`의 Kotlin 파일 셋이에요. `Ui.kt`는 색 토큰과 선 아이콘, `MainActivity.kt`는 첫 화면·항목 검수·검수 완료·검수 결과 화면과 판정 저장(성공/실패/제외, SharedPreferences), `Checks.kt`는 항목마다의 판정 방법이에요. 앱 안의 흐름은 [전반 안내](general-guides.md#하드웨어-점검-앱-쓰기)에 있어요.
 - **build.prop**: 기본 언어(`ro.product.locale`)를 바꾸고, 초기 설정을 건너뛰면 시간대 기본값(`persist.sys.timezone=Asia/Seoul`)을 더해요. 베이스가 빌더의 ADB 공개키를 `/adb_keys`에 넣어 두었으면 비워요.
 
 이미지는 마운트하지 않고 `app/scripts/ext4img.py`로 직접 고쳐요. 그래서 호스트 root나 WSL 없이 macOS·Linux·Windows에서 같은 코드로 빌드해요. 내용을 바꾸면 기존 서명(AVB footer)은 무효가 되므로 떼어 내고 EXT4 크기로 잘라요. 부팅 검증은 설치 때 vbmeta 플래그로 꺼요.
@@ -1198,7 +1198,7 @@ init은 `templates/boot/npay-defaults.rc`에 따라 부팅 스크립트를 띄�
 
 - **새 빌드로 바꾸기**: [ROM 빌드](#rom-빌드)로 새 이미지를 만들고(설치 도우미는 'ROM 빌드' 메뉴나 `app.cli build`), `adb reboot bootloader`(ADB가 열려 있을 때) 또는 어댑터를 다시 꽂고 `enter_fastboot.py`로 bootloader에 들어간 뒤 `install_rom.py update`를 해요. LineageOS 버전(22.2↔23.2)이나 서명 키가 다른 베이스(예: 20261207판)로 옮길 때는 `install`로 userdata까지 지워요.
 - **순정으로 되돌리기**: 백업 zip을 풀고 6단계의 [순정으로 되돌리기](#순정으로-되돌리기)를 따라요.
-- **앱에서 카드 리더 쓰기**: `"$PY" app/scripts/build_sdk.py`로 `out/sdk/npay-hardware-sdk-2.0.0.jar`와 `-sources.jar`를 만들어 앱에 넣어요. 버전은 `sdk/VERSION`에서 읽고, 같은 입력이면 같은 jar가 나와요. 사용법은 [README](../README.md)의 Kotlin SDK 절에 있어요.
+- **앱에서 카드 리더 쓰기**: `"$PY" app/scripts/build_sdk.py`로 `out/sdk/npay-hardware-sdk-1.0.0.jar`와 `-sources.jar`를 만들어 앱에 넣어요. 버전은 `sdk/VERSION`에서 읽고, 같은 입력이면 같은 jar가 나와요. 사용법은 [README](../README.md)의 Kotlin SDK 절에 있어요.
 
 ## 문제 해결
 

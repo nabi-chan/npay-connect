@@ -24,7 +24,10 @@ work/mtk-venv/bin/python -m app.cli  ──(창이 켜져 있으면 app/session.
 | `app/build_options.py` | ROM 빌드 옵션(`BUILD_OPTIONS`), 베이스 GSI 배포판(`GSI_RELEASES`), HeliBoard 주소, 키보드 언어 |
 | `app/folders.py` | 산출물 폴더와 도구·다운로드 폴더 확인·변경(`GSI_DIR`, `IME_APK`를 바꿔서 `folders.GSI_DIR`처럼 읽어요), 원라인 설치본 자동 삭제(프로그램 폴더와 임시 작업 폴더) |
 | `app/ui.py` | 흐름과 화면 사이의 약속(`UI` 메서드, `Option`, `Abort`, `Cancelled`). 흐름은 이 메서드로만 사용자와 주고받아요 |
-| `app/gui.py` | PySide6 창. 테마 토큰, 시작 화면(언어·산출물 폴더), 단계 레일(상태만), 오른쪽 아래 '다음'(한 단계씩)/'멈춤'(진행 중) 버튼과 왼쪽 아래 '이전'(체크포인트 한 단계 앞으로), 기록의 <임시 폴더> 링크, 전체 진행 막대와 그 아래 작업 막대(진행률을 아는 작업 동안만, 스크립트는 `NPAY_PROGRESS=1`일 때 `@@npay-progress <완료> <전체>` 줄로 알림), 다시 열 때 계속할지 묻기, 대화상자(선택, 다중 선택, 빌드 옵션, 기기 쓰기 경고), 세션 서버 연결 |
+| `app/gui.py` | PySide6 창(`python -m app.gui`). 작업 스레드(`Worker`, `GuiUI`), 시작 화면(언어·산출물 폴더), 단계 레일(상태만), 오른쪽 아래 '다음'(한 단계씩)/'멈춤'(진행 중) 버튼과 왼쪽 아래 '이전'(체크포인트 한 단계 앞으로), 전체 진행 막대와 그 아래 작업 막대(진행률을 아는 작업 동안만, 스크립트는 `NPAY_PROGRESS=1`일 때 `@@npay-progress <완료> <전체>` 줄로 알림), 다시 열 때 계속할지 묻기, 질문을 대화상자로 묻기, 세션 서버 연결, 창 기록(`work/logs/window-*.log`) |
+| `app/gui_theme.py` | 창의 테마: 색 토큰(`THEMES`, 내용만 바꾸는 `TOKENS`), 글꼴, 스타일시트·팔레트, 앱 표시·알림·단계 상태 아이콘 그리기 |
+| `app/gui_widgets.py` | 창의 작은 부품: 기록의 <임시 폴더> 링크, 줄바꿈 라벨, 기록 칸, 버튼, 드롭다운, 진행 막대, 단계 목록 그리기, '지금 할 일' 패널 |
+| `app/gui_dialogs.py` | 창의 대화상자(알림·예/아니요와 기기 쓰기 경고, 선택, 다중 선택, 빌드 옵션, 경로, 한 줄 입력)와 세션 질문 변환(`describe_question`, `check_answer`) |
 | `app/cli.py` | 터미널 화면. 창 세션이 켜져 있으면 그 세션의 클라이언트가 돼요(status, attach, answer, resume, restart, from, setup, stop) |
 | `app/session.py` | 창 ↔ CLI 연결. `multiprocessing.connection`(posix 소켓, Windows 명명 파이프)과 인증 키, `work/gui-session.json` |
 | `app/env.py` | 도구 점검표(실제로 실행되는지 확인), PATH 설정, Android 도구 찾기, Windows WinUSB 판정 |

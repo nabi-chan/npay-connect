@@ -1,6 +1,7 @@
 """Npay Connect 설치 흐름. 터미널(app.cli)과 창(app.gui)이 같은 흐름을 쓴다.
 
-의존성 설치 → 테스트 → 언락 전 백업 → 부트로더 언락 → 순정 백업 → ROM 빌드 → ROM 설치를 차례로 진행한다.
+의존성 설치 → 테스트 → 언락 전 백업 → 부트로더 언락 → 순정 백업 → ROM 설치(6단계)를 차례로 진행한다.
+ROM 빌드는 단계가 아니라 따로 하는 작업이다(run_build). ROM 설치가 만든 빌드 중 하나를 고르고, 없으면 그 자리에서 만든다.
 단계와, 오래 걸리거나 기기에 쓰는 하위 단계가 끝날 때마다 work/run-state.json에 체크포인트를 남긴다.
 기기에 쓰는 명령의 확인 문자열은 채워 주지 않는다. 사용자가 직접 입력한 문자열을 스크립트에 넘긴다.
 화면 문구는 모두 i18n 키(app/locales)로 쓴다. macOS·Linux·Windows에서 같은 코드가 돈다.
@@ -32,7 +33,11 @@ OUT = ROOT / "out"  # 산출물 폴더를 정하기 전(테스트 등)에만 쓴
 # 원라인 설치(NpayConnect.sh/.ps1)가 남기는 표시. 이것이 있고 .git이 없으면 설치를 마친 뒤 프로그램 폴더를 지운다.
 INSTALL_MARKER = ROOT / ".npay-installed"
 
-STEP_NAMES = ["setup", "test", "dump", "unlock", "backup", "build", "install"]
+STEP_NAMES = ["setup", "test", "dump", "unlock", "backup", "install"]
+# ROM 빌드는 설치 단계가 아니라 따로 하는 작업이다(창의 'ROM 빌드' 메뉴, app.cli build).
+# 설치 단계에서 만든 빌드 중 하나를 고르고, 없으면 그 자리에서 만든다. 제목은 steps.build.*를 쓴다.
+BUILD = "build"
+BUILD_ESTIMATE = 240  # ROM 빌드의 예상 초(창 오른쪽 위의 남은 시간)
 # 제목은 언어가 바뀔 수 있어 키로 둔다. 화면은 step_title()·step_detail()로 읽는다.
 STEPS = [(name, f"steps.{name}.title") for name in STEP_NAMES]
 BROM_FILES = ["seccfg-before.bin", "stock-vbmeta_a.bin", "emmc_boot1.bin", "emmc_boot2.bin", "emmc_user_full.bin"]
@@ -116,6 +121,9 @@ class Flow(Runner, SetupTools):
         self.serial = st.get("serial")
         p = st.get("release")
         self.release = Path(p) if p and (Path(p) / "manifest.json").is_file() else None
+        # 빌드가 설치 단계였던 때의 체크포인트: 다음이 build면 이제 install이다.
+        if st.get("next") == BUILD and st.data:
+            st.data["next"] = "install"
         # 6단계 시절의 체크포인트: unlock 단계가 언락 전 백업까지 했다.
         if st.get("step_unlock") == "done" and st.get("step_dump") is None and st.data:
             st.data["step_dump"] = "done"
@@ -148,8 +156,6 @@ class Flow(Runner, SetupTools):
             if st.get("backup_zip"):
                 return 60
             return 900 if has_all(s, STOCK_FILES) else 1200
-        if step == "build":
-            return 240
         if step == "install":
             return 600
         return 0
@@ -607,23 +613,31 @@ class Flow(Runner, SetupTools):
             extras.append(t("build.release.hw_test"))
         return t("build.release.row", name=Path(path).name, variant=variant, extras=", ".join(extras), when=when)
 
-    def pick_release(self, ask=False):
-        """설치에 쓸 빌드를 고른다. 하나뿐이면 그것을 쓰고, 여럿이면 묻는다(기본값은 마지막으로 쓴 빌드).
-        ask가 아니고 이미 정한 빌드가 있으면 묻지 않는다."""
+    @staticmethod
+    def release_choice(path, manifest, when):
+        """설치할 빌드 목록의 한 칸: 첫 줄은 이름, 둘째 줄은 판·ADB·점검 앱·만든 시각."""
+        name, _, rest = Flow.release_label(path, manifest, when).partition(" — ")
+        return f"{name}\n{rest.replace(', ', ' · ')}"
+
+    def pick_release(self):
+        """설치에 쓸 빌드를 고른다. 만든 빌드 목록 끝에 '새로 빌드하기'를 두고(기본값은 마지막으로 쓴 빌드),
+        빌드가 하나도 없으면 지금 만들지 묻는다. 고른(만든) 빌드가 있으면 True."""
         rows = archive.releases(self.out_root())
         if not rows:
-            return False
+            if not self.ui.ask(t("build.none.ask"), True, labels=(t("build.none.yes"), t("common.no"))):
+                return False
+            self.build_rom()
+            return True
         paths = [p for p, _, _ in rows]
         current = next((p for p in paths if self.release and p.resolve() == Path(self.release).resolve()), None)
-        if current and not ask:
+        installed = self.state.get("installed_release")
+        options = [self.release_choice(*r) + (t("build.release.installed") if str(r[0]) == installed else "")
+                   for r in rows] + [t("build.release.new")]
+        choice = self.ui.choose(t("build.release.choose"), options, paths.index(current) if current else 0)
+        if choice == len(rows):
+            self.build_rom()
             return True
-        if len(rows) == 1:
-            self.release = paths[0]
-            self.ui.say(t("build.release.only", release=self.release_label(*rows[0])))
-        else:
-            default = paths.index(current) if current else 0
-            choice = self.ui.choose(t("build.release.choose"), [self.release_label(*r) for r in rows], default)
-            self.release = paths[choice]
+        self.release = paths[choice]
         self.state.set("release", str(self.release))
         return True
 
@@ -721,13 +735,16 @@ class Flow(Runner, SetupTools):
             self.ui.warn(t("build.ime.skipped"))
         return ime
 
-    def step_build(self):
-        rows = archive.releases(self.out_root())
-        if rows:
-            self.ui.say(t("build.existing", releases="; ".join(self.release_label(*r) for r in rows)))
-            if not self.ui.ask(t("build.rebuild.ask"), False):
-                self.pick_release(ask=True)
-                return
+    def run_build(self):
+        """'ROM 빌드' 메뉴(app.cli build): 설치 단계와 따로 새 빌드를 하나 만든다. 체크포인트의 단계는 건드리지 않는다."""
+        self.run_start = time.monotonic()
+        self.ask_output_dir()
+        self.report_steps()
+        self.ui.heading(t("build.heading", title=step_title(BUILD), detail=step_detail(BUILD)))
+        self.build_rom()
+
+    def build_rom(self):
+        """빌드 옵션을 묻고 새 빌드를 만든다. 만든 빌드를 설치에 쓸 빌드(release)로 정하고 경로를 돌려준다."""
         tc = self.build_tools()
         opts = self.ask_build_options()
         lineage = opts.get("lineage", LINEAGE_LEGACY)  # 옛 체크포인트의 옵션에는 버전이 없다
@@ -755,6 +772,7 @@ class Flow(Runner, SetupTools):
             extracted.unlink()
             self.ui.say(t("build.cleanup.image", path=self.rel(extracted)))
         self.ui.say(t("build.done", path=self.rel(out)))
+        return out
 
     # ------------------------------------------------------------ 7. 설치
 
@@ -786,7 +804,7 @@ class Flow(Runner, SetupTools):
         s = self.session
         if not has_all(s, BROM_FILES + STOCK_FILES + ["SHA256SUMS"]):
             raise Abort(t("install.need_backup"))
-        if not self.pick_release(ask=True):  # 빌드가 여럿이면 설치할 빌드를 고른다(기본값은 마지막으로 쓴 빌드)
+        if not self.pick_release():  # 만든 빌드 중 고르거나, 없으면 지금 만든다
             raise Abort(t("install.need_build", path=self.out_root()))
         self.ensure_bootloader()
         values = self.probe_device()
@@ -803,7 +821,7 @@ class Flow(Runner, SetupTools):
             self.must(self.script("install_rom", "restore", "--serial", self.serial, "--backups", s, "--confirm", typed,
                                   label=t("install.restore.label"), expect=600, cancellable=False),
                       t("install.restore.failed"))
-            self.state.delete("installed_lineage")  # 순정으로 돌아갔다
+            self.state.delete("installed_lineage", "installed_release")  # 순정으로 돌아갔다
             self.ui.say(t("install.restore.done"))
             return
         # 백업 해시 대조(쓰기·복구용 약 1.7GB, 통과한 파일은 기억) 뒤 system 기록(약 3분), vbmeta 기록, 재부팅.
@@ -811,6 +829,7 @@ class Flow(Runner, SetupTools):
                               self.release, "--confirm", typed, label=action, expect=600, cancellable=False),
                   t("install.write.failed", action=action))
         self.state.set("installed_lineage", lineage)
+        self.state.set("installed_release", str(self.release))  # 빌드 목록의 '마지막으로 설치함'
         self.installed = True
         self.ui.say(t("install.done"))
 

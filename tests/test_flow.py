@@ -35,7 +35,7 @@ class FakeUI(UI):
             raise AssertionError(f"답이 없는 질문: {question}")
         return default
 
-    def ask(self, question, default=True, danger=False): return self._answer(question, default)
+    def ask(self, question, default=True, danger=False, labels=None): return self._answer(question, default)
     def choose(self, question, options, default=None): return self._answer(question, default)
     def ask_value(self, question, default=""): return self._answer(question, default)
     def choose_many(self, question, choices, default): return self._answer(question, default)
@@ -142,9 +142,10 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(flow.plan_start("resume"), "setup")
         flow.state.set("next", "finished")
         self.assertIsNone(flow.plan_start("resume"))
-        self.assertEqual(flow.plan_start("from", "build"), "build")
-        with self.assertRaises(Abort):
-            flow.plan_start("from", "nope")
+        self.assertEqual(flow.plan_start("from", "install"), "install")
+        for step in ("nope", "build"):  # 빌드는 이제 단계가 아니다
+            with self.assertRaises(Abort):
+                flow.plan_start("from", step)
         self.assertEqual(flow.plan_start("restart"), "setup")
         self.assertFalse(self.state.exists())
 
@@ -200,7 +201,7 @@ class FlowTest(unittest.TestCase):
         calls.clear()
         flow = make([], None)
         flow.run_flow(flow.plan_start("resume"))
-        self.assertEqual(calls, ["dump", "unlock", "backup", "build", "install"])
+        self.assertEqual(calls, ["dump", "unlock", "backup", "install"])
         self.assertEqual(flow.next_step(), "finished")
 
     def test_setup_with_missing_tools_is_skipped(self):
@@ -405,13 +406,58 @@ class FlowTest(unittest.TestCase):
         flow.release = old  # 마지막으로 쓴 빌드
         seen = []
         flow.ui.choose = lambda question, options, default=None: seen.append((options, default)) or 1
-        self.assertTrue(flow.pick_release(ask=True))
+        self.assertTrue(flow.pick_release())
         options, default = seen[0]
-        self.assertTrue(options[0].startswith("store — VANILLA 22.2, ADB 끔"))  # 최신순
+        self.assertEqual(options[0].split("\n")[0], "store")  # 최신순, 첫 줄은 이름
+        self.assertTrue(options[0].split("\n")[1].startswith("VANILLA 22.2 · ADB 끔"))
+        self.assertEqual(options[-1], i18n.t("build.release.new"))  # 끝에 '새로 빌드하기'
         self.assertEqual(default, 1)  # 마지막으로 쓴 kicc-test
         self.assertEqual(flow.release, old)
-        self.assertTrue(flow.pick_release())  # ask가 아니면 이미 정한 빌드를 그대로 쓴다
-        self.assertEqual(len(seen), 1)
+        self.assertNotIn(i18n.t("build.release.installed"), options[1])
+        flow.state.set("installed_release", str(old))  # 마지막으로 설치한 빌드는 설명 끝에 적는다
+        seen.clear()
+        flow.pick_release()
+        self.assertTrue(seen[0][0][1].endswith(i18n.t("build.release.installed")))
+        self.assertNotIn(i18n.t("build.release.installed"), seen[0][0][0])
+        # 하나뿐이어도 묻는다. '새로 빌드하기'를 고르면 그 자리에서 만든다.
+        built = []
+        flow.build_rom = lambda: built.append(1)
+        flow.ui.choose = lambda question, options, default=None: len(options) - 1
+        self.assertTrue(flow.pick_release())
+        self.assertEqual(built, [1])
+
+    def test_install_without_builds_offers_to_build(self):
+        """빌드가 없으면 지금 만들지 묻는다(버튼 '빌드하기'). 예면 만들고, 아니요면 설치를 멈춘다."""
+        i18n.set_language("ko")
+        flow = self.flow([True])
+        asked = []
+        ask = flow.ui.ask
+        flow.ui.ask = lambda question, default=True, danger=False, labels=None: asked.append(labels) or ask(question, default)
+        built = []
+        flow.build_rom = lambda: built.append(1)
+        self.assertTrue(flow.pick_release())
+        self.assertEqual(built, [1])
+        self.assertEqual(asked, [(i18n.t("build.none.yes"), i18n.t("common.no"))])
+        flow = self.flow([False])
+        flow.build_rom = lambda: built.append(2)
+        self.assertFalse(flow.pick_release())
+        self.assertEqual(built, [1])
+
+    def test_old_checkpoint_waiting_on_build_moves_to_install(self):
+        """빌드가 설치 단계였던 때 '다음'이 build로 남은 체크포인트는 install부터 이어 간다."""
+        self.state.write_text(json.dumps({"next": "build", "step_backup": "done"}))
+        flow = self.flow()
+        self.assertEqual(flow.plan_start("next"), "install")
+
+    def test_run_build_is_separate_from_the_steps(self):
+        """'ROM 빌드' 메뉴는 체크포인트의 단계를 바꾸지 않고 빌드만 한다."""
+        self.state.write_text(json.dumps({"next": "backup", "output_dir": str(self.dir)}))
+        flow = self.flow()
+        built = []
+        flow.build_rom = lambda: built.append(1)
+        flow.run_build()
+        self.assertEqual(built, [1])
+        self.assertEqual(flow.next_step(), "backup")
 
     def test_build_name(self):
         flow = self.flow(["한글이름", "with space", "store", "store-2"])
@@ -463,7 +509,7 @@ class FlowTest(unittest.TestCase):
         flow.session, flow.release, flow.serial = session, release, "SER"
         flow.state.set("installed_lineage", "22.2")
         flow.pick_session = lambda: None
-        flow.pick_release = lambda ask=False: True
+        flow.pick_release = lambda: True
         flow.ensure_bootloader = lambda: None
         flow.probe_device = lambda: {}
         picks = iter([0, 1])  # update → 거절 → install
@@ -478,8 +524,8 @@ class FlowTest(unittest.TestCase):
         self.assertTrue(flow.installed)  # 부팅 검증 없이 기록이 끝나면 설치로 본다
         self.assertIn(i18n.t("install.done"), flow.ui.lines)
 
-    def test_seven_steps_in_order(self):
-        self.assertEqual(core.STEP_NAMES, ["setup", "test", "dump", "unlock", "backup", "build", "install"])
+    def test_six_steps_in_order(self):
+        self.assertEqual(core.STEP_NAMES, ["setup", "test", "dump", "unlock", "backup", "install"])
         self.assertEqual([name for name, _ in core.STEPS], core.STEP_NAMES)
 
     def test_old_six_step_checkpoints(self):
@@ -592,7 +638,7 @@ class FlowTest(unittest.TestCase):
                 mock.patch.object(core.env, "runs", return_value=True), \
                 mock.patch.object(core, "OUT", self.dir / "out"), \
                 mock.patch.object(folders, "IME_APK", ime):
-            flow.step_build()
+            flow.build_rom()
         name, args = seen[0]
         self.assertEqual(name, "build_rom")
         pairs = dict(zip(args[::2], args[1::2]))
@@ -607,7 +653,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(pairs["--lineage"], "22.2")  # 옛 체크포인트의 옵션에 없으면 그때 유일했던 22.2
 
     def test_build_without_keyboard_skips_ime(self):
-        flow = self.flow([False])  # 새로 빌드할지 묻는 질문 없음 → HeliBoard 받기를 거절
+        flow = self.flow([False])  # HeliBoard 받기를 거절
         seen = []
         flow.script = lambda name, *args, **kw: seen.append([str(a) for a in args]) or (0, "")
         flow.ask_build_options = lambda: {"play": "include", "keyboard-languages": ["ko"],
@@ -620,7 +666,7 @@ class FlowTest(unittest.TestCase):
                 mock.patch.object(core.env, "runs", return_value=True), \
                 mock.patch.object(core, "OUT", self.dir / "out"), \
                 mock.patch.object(folders, "IME_APK", self.dir / "missing.apk"):
-            flow.step_build()
+            flow.build_rom()
         self.assertNotIn("--ime-apk", seen[0])
         self.assertNotIn("--keyboard-languages", seen[0])
         self.assertTrue(any(i18n.t("build.ime.skipped") == line for line in flow.ui.lines))

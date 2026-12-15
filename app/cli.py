@@ -18,8 +18,8 @@ from .ui import UI, Abort, Cancelled
 
 COLOR = sys.stdout.isatty()
 SCRIPTS = ("build_rom", "build_hwtest", "enter_fastboot", "brom_unlock", "stock_backup", "install_rom")
-FLOW_COMMANDS = ("resume", "restart", "from", "setup")
-COMMANDS = ("resume", "restart", "from", "status", "setup", "test", "attach", "answer", "stop")
+FLOW_COMMANDS = ("resume", "restart", "from", "setup", "build")
+COMMANDS = ("resume", "restart", "from", "status", "setup", "test", "build", "attach", "answer", "stop")
 YES, NO = ("y", "yes", "ㅛ"), ("n", "no", "ㅜ")  # ㅛ·ㅜ는 한글 자판에서 y·n 자리
 
 
@@ -99,7 +99,7 @@ class TerminalUI(UI):
             print()
             return None
 
-    def ask(self, question, default=True, danger=False):
+    def ask(self, question, default=True, danger=False, labels=None):
         if danger:
             self.warn(question)
             question = t("cli.danger_confirm")
@@ -114,7 +114,8 @@ class TerminalUI(UI):
 
     def choose(self, question, options, default=None):
         for i, option in enumerate(options, 1):
-            print(f"  {i}) {option}")
+            first, *rest = str(option).split("\n")  # 둘째 줄부터는 번호 아래로 들여 쓴다
+            print(f"  {i}) {first}" + "".join(f"\n     {line}" for line in rest))
         while True:
             hint = f" [{default + 1}]" if default is not None else ""
             answer = self._input(f"{question}{hint}: ")
@@ -286,6 +287,9 @@ def run_local(command, args):
             return 0 if flow.setup() else 1
         if command == "test":
             return 0 if flow.tests() else 1
+        if command == "build":
+            flow.run_build()
+            return 0
         start = local_start(flow, ui, command, args)
         if start is None:
             return 0
@@ -353,7 +357,7 @@ def question_fields(q):
     """세션 질문의 fields([{key, label, choices, default, help, multi}])를 Option 목록으로."""
     from .ui import Option
     return [Option(f["key"], f["label"], [tuple(c) for c in f["choices"]], f["default"], f.get("help") or "",
-                   bool(f.get("multi"))) for f in q.get("fields") or []]
+                   bool(f.get("multi")), bool(f.get("check"))) for f in q.get("fields") or []]
 
 
 def answer_interactively(ui, q):

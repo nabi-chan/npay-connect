@@ -8,7 +8,8 @@ from collections import namedtuple
 
 # options()의 한 항목. choices: [(value, 보이는 글), ...]. default는 그중 하나의 value이고,
 # multi면 여러 개를 고르며 default는 value의 목록이다(돌려주는 값도 choices 순서의 목록).
-Option = namedtuple("Option", "key label choices default help multi", defaults=(False,))
+# check면 choices는 [(끈 값, 글), (켠 값, 글)] 두 개이고, 창은 켠 쪽 글을 쓴 체크박스로 보여 준다.
+Option = namedtuple("Option", "key label choices default help multi check", defaults=(False, False))
 
 
 class Abort(Exception):
@@ -36,8 +37,9 @@ class UI:
         raise NotImplementedError
 
     # 질문
-    def ask(self, question, default=True, danger=False):
-        """예/아니요. danger면 위험한 선택을 확인하는 경고로 보여 준다(창은 경고 대화상자)."""
+    def ask(self, question, default=True, danger=False, labels=None):
+        """예/아니요. danger면 위험한 선택을 확인하는 경고로 보여 준다(창은 경고 대화상자).
+        labels=(예 문구, 아니요 문구)면 창의 두 버튼에 그 글을 쓴다. 터미널은 그대로 y/n으로 묻는다."""
         raise NotImplementedError
     def choose(self, question, options, default=None):
         """options 중 하나를 골라 0부터 센 번호를 돌려준다. default가 None이면 반드시 고르게 한다."""

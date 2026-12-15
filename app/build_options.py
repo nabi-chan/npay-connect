@@ -87,5 +87,5 @@ def BUILD_OPTIONS(saved=None):
                pick("system-language", ("ko-KR", "en-US"), "ko-KR"), ""),
         Option("setup", t("options.setup.label"), [("normal", t("options.setup.normal")),
                                                    ("skip", t("options.setup.skip"))],
-               pick("setup", ("normal", "skip"), "normal"), ""),
+               pick("setup", ("normal", "skip"), "normal"), "", check=True),
     ]

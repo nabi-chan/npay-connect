@@ -8,7 +8,7 @@
   "install.detail.update": "Writes system_a and vbmeta_a. User data is kept.",
   "install.done": "Reboot requested. The first boot can take a few minutes. Installation is done when the device shows the setup wizard or the home screen.",
   "install.need_backup": "The session needs all eight stock backup files and SHA256SUMS. Run the stock backup step first.",
-  "install.need_build": "No build in {path}. Run the ROM build step first.",
+  "install.need_build": "No builds in {path}. Make one from the 'ROM builds' menu first.",
   "install.preflight.explain": "preflight — checks the hashes of the image and of the backups used for writing and restoring (about 1.7 GB), and the bootloader state. The 31 GB pre-unlock original is only size-checked (read-only).",
   "install.preflight.failed": "preflight failed.",
   "install.preflight.label": "preflight (hashing about 1.7 GB of backups)",

@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -170,6 +172,45 @@ class KeyboardTest(unittest.TestCase):
         # 권한 줄은 서비스 시작보다 앞에 온다.
         self.assertLess(rc.index("chmod 0640"), rc.index("    start npay-reader"))
         self.assertNotIn("{%", rc + cil)
+
+    def test_ir_templates(self):
+        rc = build_rom.render("ir/npay-ir.rc.j2", led=build_rom.IR_LED)
+        cil = build_rom.render("ir/ir.cil.j2", led=build_rom.IR_LED)
+        node = f"/sys{build_rom.IR_LED}brightness"
+        self.assertIn(f"    chown system system {node}\n", rc)
+        self.assertIn(f"    chmod 0600 {node}\n", rc)
+        self.assertLess(rc.index("chmod 0600"), rc.index("    start npay-ir"))
+        # 부팅이 끝난 뒤에 띄운다(on boot에서는 카메라 NDK가 가상 장치 관리자를 기다리다 멈췄다)
+        self.assertIn("on property:sys.boot_completed=1\n    start npay-ir\n", rc)
+        self.assertEqual(rc.count("start npay-ir"), 1)
+        self.assertIn("service npay-ir /system/bin/npay-ir\n", rc)
+        self.assertIn("    user system\n", rc)
+        self.assertIn(f"(genfscon sysfs {build_rom.IR_LED}brightness (u object_r npay_ir_led ((s0) (s0))))", cil)
+        # LED 노드는 npay_ir만 쓴다. 리더 LED 라벨과 섞지 않는다
+        self.assertIn("(allow npay_ir npay_ir_led (file (getattr open read write)))", cil)
+        self.assertNotIn("npay_led ", cil)
+        self.assertIn("(allow npay_ir cameraserver_service (service_manager (find)))", cil)
+        # 카메라 NDK는 목록을 받기 전에 가상 장치 관리자를 찾는다(2026-12-20 실기기에서 막혀 멈췄다)
+        self.assertIn("(allow npay_ir virtual_device_native_service (service_manager (find)))", cil)
+        self.assertTrue(build_rom.IR_LED.startswith("/devices/") and build_rom.IR_LED.endswith("/IRled/"))
+        self.assertNotIn("{%", rc + cil)
+        self.assertNotIn("{{", rc + cil)
+        contexts = (build_rom.TEMPLATES / "ir/file_contexts").read_text(encoding="utf-8")
+        self.assertIn("/system/bin/npay-ir ", contexts)
+        self.assertIn("u:object_r:npay_ir_exec:s0", contexts)
+
+    @unittest.skipUnless(shutil.which("c++"), "c++가 없어요")
+    def test_ir_rule(self):
+        """IR LED를 켤지 정하는 규칙(templates/ir/ir.hpp)을 호스트에서 컴파일해 tests/ir_test.cpp로 확인한다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "ir_test"
+            build = subprocess.run([shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                                    "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g",
+                                    str(Path(__file__).with_name("ir_test.cpp")), "-o", str(binary)],
+                                   capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            run = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
 

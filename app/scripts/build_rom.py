@@ -40,6 +40,11 @@ SCREEN_TIMEOUTS = {"default": "default", "1m": 60000, "10m": 600000, "15m": 9000
 LEDS = [{"zone": zone, "color": color, "path": f"/devices/platform/{bus}/leds/{color}_{zone}/"}
         for zone, bus in [("msr", "11011000.i2c/i2c-4/4-0065"), ("ic", "11016000.i2c/i2c-5/5-0065")]
         for color in ("red", "green", "blue")]
+# IR LED의 sysfs 장치 경로(/sys/class/leds/IRled가 가리키는 곳). templates/ir/npay-ir.rc.j2(권한)와 ir.cil.j2(SELinux 라벨)가 쓴다.
+# genfscon은 링크가 아니라 실제 경로에 붙어야 한다.
+# 2026-12-20 23.2 디버그 롬 실기기에서 /sys/class/leds/IRled가 가리키는 곳(gpio-leds 드라이버)을 확인했다.
+# 플랫폼 정책은 /sys/class/leds를 sysfs_leds로 두지만, 이 노드는 더 긴 경로의 genfscon이 이긴다
+IR_LED = "/devices/platform/gpio-leds/leds/IRled/"
 
 
 @dataclass(frozen=True)
@@ -169,12 +174,17 @@ def dex(args, output, *jars):
                    check=True)
 
 
+NDK_FLAGS = ["-std=c++17", "-O2", "-fstack-protector-strong", "-Wall", "-Wextra", "-Werror", "-static-libstdc++",
+             "-fPIE", "-pie", "-Wl,-z,relro,-z,now,-z,max-page-size=16384", "-s"]
+
+
 def compile_hardware(dest, args, tmp):
     note("reader")
-    subprocess.run([ndk_clang(args.ndk), "-std=c++17", "-O2", "-fstack-protector-strong",
-                    "-Wall", "-Wextra", "-Werror", "-static-libstdc++", "-fPIE", "-pie",
-                    "-Wl,-z,relro,-z,now,-z,max-page-size=16384", "-s",
+    subprocess.run([ndk_clang(args.ndk), *NDK_FLAGS,
                     TEMPLATES / "reader/service.cpp", TEMPLATES / "reader/reader.cpp", "-o", dest / "npay-reader"], check=True)
+    note("ir")
+    subprocess.run([ndk_clang(args.ndk), *NDK_FLAGS, TEMPLATES / "ir/service.cpp",
+                    "-lcamera2ndk", "-llog", "-o", dest / "npay-ir"], check=True)
     note("sdk")
     sdk = compile_sdk(args.kotlinc, args.android_jar, dest)
     note("diag")
@@ -359,7 +369,7 @@ def strip_avb_footer(image):
 def compute_build_id(base_sha, options, args, stage, hwtest, layout):
     """같은 입력과 옵션이면 같은 값이다. 기기는 이 값이 바뀐 첫 부팅을 'first-boot' ADB의 첫 부팅으로 본다."""
     inputs = {"templates": template_digests(), "ime": IME_SHA256 if args.ime_apk else None,
-              "compiled": {n: digest(stage / n) for n in ("npay-reader", "npay-hardware-sdk.jar", "npay-diag.jar")},
+              "compiled": {n: digest(stage / n) for n in ("npay-reader", "npay-ir", "npay-hardware-sdk.jar", "npay-diag.jar")},
               "hw_test": digest(hwtest) if hwtest else None, "launcher_layout": digest(layout)}
     return hashlib.sha256(json.dumps([base_sha, options, inputs], sort_keys=True).encode()).hexdigest()[:16]
 
@@ -393,7 +403,7 @@ class ImageWriter:
 
 
 def add_selinux_policy(w, ref):
-    """리더 서비스·부팅 스크립트의 SELinux 규칙과 file_contexts를 더하고 정책 해시를 다시 맞춘다."""
+    """리더·IR LED 서비스와 부팅 스크립트의 SELinux 규칙과 file_contexts를 더하고 정책 해시를 다시 맞춘다."""
     fs = w.fs
     policy_path = SELINUX + "plat_sepolicy.cil"
     hash_path = SELINUX + "plat_sepolicy_and_mapping.sha256"
@@ -401,19 +411,22 @@ def add_selinux_policy(w, ref):
     mapping = fs.read(SELINUX + f"mapping/{ref.mapping}.cil")
     require(hashlib.sha256(original + mapping).hexdigest() == fs.read(hash_path).decode().strip(),
             t("build_rom.image.policy_mapping"))
-    rules = render("reader/reader.cil.j2", leds=LEDS)
+    rules = render("reader/reader.cil.j2", leds=LEDS) + "\n" + render("ir/ir.cil.j2", led=IR_LED)
     boot_rules = (TEMPLATES / "boot/npay-boot.cil").read_bytes()  # root 부팅 스크립트 전용 도메인
     policy = original + b"\n" + rules.encode() + b"\n" + boot_rules
     contexts = SELINUX + "plat_file_contexts"
-    w.put(contexts, fs.read(contexts) + b"\n" + (TEMPLATES / "reader/file_contexts").read_bytes(), replace=True)
+    ours = b"".join((TEMPLATES / name).read_bytes() for name in ("reader/file_contexts", "ir/file_contexts"))
+    w.put(contexts, fs.read(contexts) + b"\n" + ours, replace=True)
     w.put(policy_path, policy, replace=True)
     w.put(hash_path, (hashlib.sha256(policy + mapping).hexdigest() + "\n").encode(), replace=True)
 
 
 def add_reader_and_defaults(w, stage, options, build_id):
-    """리더 서비스, SDK, 진단기와 부팅 뒤 기본값 스크립트를 넣는다."""
+    """리더 서비스, IR LED 서비스, SDK, 진단기와 부팅 뒤 기본값 스크립트를 넣는다."""
     w.put("/system/bin/npay-reader", (stage / "npay-reader").read_bytes(), 0o755, "npay_reader_exec")
     w.put("/system/etc/init/npay-reader.rc", render("reader/npay-reader.rc.j2", leds=LEDS).encode())
+    w.put("/system/bin/npay-ir", (stage / "npay-ir").read_bytes(), 0o755, "npay_ir_exec")
+    w.put("/system/etc/init/npay-ir.rc", render("ir/npay-ir.rc.j2", led=IR_LED).encode())
     w.put("/system/etc/npay-hardware-sdk.jar", (stage / "npay-hardware-sdk.jar").read_bytes())
     w.put("/system/framework/npay-diag.jar", (stage / "npay-diag.jar").read_bytes())
     w.put("/system/bin/npay-hw", (TEMPLATES / "tools/npay-hw").read_bytes(), 0o755)

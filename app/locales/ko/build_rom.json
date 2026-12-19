@@ -52,6 +52,7 @@
   "build_rom.stage.hwtest": "하드웨어 점검 앱을 컴파일해요(Kotlin, d8).",
   "build_rom.stage.hwtest_apk": "점검 앱 APK를 묶고 서명해요.",
   "build_rom.stage.image": "이미지에 리더 서비스, 정책, 기본값 스크립트를 넣어요.",
+  "build_rom.stage.ir": "IR LED 서비스를 컴파일해요(NDK).",
   "build_rom.stage.launcher": "홈 화면 기본 배치 APK를 만들고 서명해요.",
   "build_rom.stage.reader": "카드 리더 서비스를 컴파일해요(NDK).",
   "build_rom.stage.sdk": "하드웨어 SDK를 컴파일해요(Kotlin).",

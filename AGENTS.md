@@ -45,9 +45,9 @@ work/mtk-venv/bin/python -m app.cli  ──(창이 켜져 있으면 app/session.
 | `app/scripts/build_hwtest.py` | `sdk/src/hwtest`(하드웨어 점검 앱)를 APK로 빌드·서명(배포용, ROM의 `--hw-test`와 같은 키) |
 | `app/scripts/winusb.ps1` | Windows에서 단말 USB 모드 4개에 WinUSB 드라이버를 설치(UAC 승인) |
 | `app/scripts/keyboard_languages.json` | HeliBoard 4.2가 지원하는 키보드 언어와 설정 문자열 |
-| `templates/` | 이미지에 들어가는 것. 역할별 폴더: `reader/`(리더 서비스 C++, init rc, SELinux 규칙, file_contexts), `boot/`(부팅 뒤 스크립트 `npay-adb`·`npay-keyboard`·`npay-defaults`와 rc, 공통 조각 `_options.j2`·`_adb_on.j2`·`_signature.j2`), `keyboard/`(HeliBoard 설정), `launcher/`(홈 기본 배치 APK 재료), `tools/`(`npay-hw`). `.j2`는 build_rom이 빌드 옵션으로 Jinja 렌더링하고, 나머지는 그대로 넣거나 컴파일해요 |
+| `templates/` | 이미지에 들어가는 것. 역할별 폴더: `reader/`(리더 서비스 C++, init rc, SELinux 규칙, file_contexts), `ir/`(흑백 카메라가 열려 있는 동안 IR LED를 켜는 `npay-ir` C++, init rc, SELinux 규칙, file_contexts), `boot/`(부팅 뒤 스크립트 `npay-adb`·`npay-keyboard`·`npay-defaults`와 rc, 공통 조각 `_options.j2`·`_adb_on.j2`·`_signature.j2`), `keyboard/`(HeliBoard 설정), `launcher/`(홈 기본 배치 APK 재료), `tools/`(`npay-hw`). `.j2`는 build_rom이 빌드 옵션으로 Jinja 렌더링하고, 나머지는 그대로 넣거나 컴파일해요 |
 | `sdk/` | Kotlin SDK(`src/main`)와 기기 진단 CLI(`src/cli`), 버전(`VERSION`) |
-| `tests/` | 호스트 테스트(Python unittest, C++ `protocol_test.cpp`, Kotlin `SdkTest.kt`) |
+| `tests/` | 호스트 테스트(Python unittest, C++ `protocol_test.cpp`·`ir_test.cpp`, Kotlin `SdkTest.kt`) |
 
 ## 문서
 

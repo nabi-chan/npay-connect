@@ -14,7 +14,7 @@ Serial numbers, ME_ID, SOC_ID, eMMC CID, the device's network address, and backu
 - [Building the image](#building-the-image): assembly, Google services build, 23.2 as the default version, newer security patch
 - [Install and recovery](#install-and-recovery): install script steps, why boot verification was dropped, the 2026-12-09 device install
 - [Defaults after boot](#defaults-after-boot): USB debugging default, root boot scripts on 23.2, battery display, home screen, Korean keyboard
-- [Card reader and LEDs](#card-reader-and-leds): call path, contract, fixes found on the device, stock app comparison, per-VAN firmware, LEDs and buzzer
+- [Card reader and LEDs](#card-reader-and-leds): call path, contract, fixes found on the device, stock app comparison, per-VAN firmware, LEDs and buzzer, IR LED
 - [Installer](#installer): window controls and the temp work folder, Windows, splitting out the ROM build and window design v3
 - [Verification](#verification): host tests, device observations
 - [Not yet verified](#not-yet-verified)
@@ -41,6 +41,7 @@ The decisions in this record, in date order. Who made each one and why is in its
 | 2026-12-15 | LineageOS 23.2 becomes the default version; 22.2 stays as the previous version. | [23.2 as the default version](#232-as-the-default-version-2026-12-15) |
 | 2026-12-15 | Remove the ADB boot verification at the end of the install. | [Why boot verification was dropped](#why-boot-verification-was-dropped-2026-12-15) |
 | 2026-12-15 | Take the ROM build out of the install flow into the 'ROM builds' menu and `app.cli build`; step 6 ROM install picks one of the builds or builds on the spot. The window moves to the v3 design (a single green accent). | [Splitting out the ROM build and window design v3](#splitting-out-the-rom-build-and-window-design-v3-2026-12-15) |
+| 2026-12-20 | Add the `npay-ir` service, which keeps the IR LED on while the mono camera (ID 0) is open, and leave Aperture unchanged. | [IR LED and the mono camera](#ir-led-and-the-mono-camera-2026-12-20) |
 
 ## USB connection
 
@@ -483,6 +484,19 @@ The policy grants a write type only to the six `brightness` files and only a rea
 The user confirmed that MSR blue (brightness 96) and IC green (brightness 96) actually lit up.
 
 Right after running card-less RF, IC, and MSR checks several times in a row, the user asked whether the sound could be turned off. No audio was playing in Android at the time. The MCU may have sounded the buzzer in response to the check commands, but this was not confirmed. The stock factory app sounds the buzzer through an MCU command (`ControlBuz`). The kernel exposes nodes such as `pay_buzzer`, `pay_rst`, `pay_vdd3v3_on`, and `pay_wakeup` under `/sys/devices/platform/sp_pay/`, and `pay_buzzer` read as 1. No place where the stock init or apps use `pay_buzzer` was found, and its meaning was not confirmed, so it is not used. When running card checks with people nearby, warn them in advance that it may make a sound.
+
+### IR LED and the mono camera (2026-12-20)
+
+After installing LineageOS, opening the camera showed a black screen. The camera that opens first is the mono (IR) camera, and the IR LED was off. A [community post](https://gall.dcinside.com/mgallery/board/view/?id=sff&no=1818820) patched CameraService and built LineageOS from source. This repository only adds files to a finished GSI, so that approach is not available. The user decided:
+
+- **A service that watches camera state, `npay-ir`**: through the NDK camera availability callbacks it turns the IR LED on when the mono camera (ID 0) is opened and off when it closes, whichever app opens it. It turns the LED off when it starts and on SIGTERM. When cameraserver dies, the NDK reports every camera as unavailable; those cases are told apart from a real open by reading the camera list again. The on/off rule lives in `templates/ir/ir.hpp` and is checked by `tests/ir_test.cpp`.
+- **Aperture is left unchanged**: it opens on the mono camera with the IR LED on, and the switch button goes to color. Nothing replaces a system app, which keeps the risk lowest.
+
+On the device, camera ID 1 is color and ID 0 is mono. The HAL registers 0 as Back and 1 as Front, but those values are not used to decide. `dumpsys media.camera` shows `Conflicting devices: None` for both, so opening color does not make camera 0 unavailable. The IR LED is `/sys/class/leds/IRled`, and its real path is `/sys/devices/platform/gpio-leds/leds/IRled/` (gpio-leds driver). The stock test app `Midtest_S1551` writes 1/0 to the same LED. The shell cannot read the node, so only the path was found, with `find /sys/devices -name IRled`. Using `adb root` on a 23.2 device made adb hang and the device drop off the list until a reboot.
+
+The policy lets only the `npay_ir` domain write the LED node (`npay_ir_led`). Apps and shell get no access to it. Two fixes came from the device. First, since Android 15 the camera NDK looks up the virtual device manager in system_server (`virtual_device_native_service`) before it lists cameras. With that lookup denied the service stalled, so the lookup and binder calls with system_server were added to the policy. Second, starting it `on boot` stalled because the virtual device manager was not up yet, so it starts after `sys.boot_completed=1`.
+
+The same code was built into a 23.2 debug ROM from another working repository and checked there. The service ran in the `npay_ir` domain and registered as a camera service listener. Opening mono turned the LED on, and switching to color or going home turned it off. There were no SELinux denials, and the user saw the LED turn on and off. An image built with this repository's `build_rom.py` has not been checked on a device yet.
 
 ## Installer
 

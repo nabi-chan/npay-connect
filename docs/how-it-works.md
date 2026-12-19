@@ -826,13 +826,15 @@ VANILLA판은 주소와 파일 이름의 `GAPPS`를 `VANILLA`로 바꿔 받아�
 | --- | --- | --- |
 | `reader/npay-reader.rc.j2` | `/system/etc/init/npay-reader.rc` | LED 6개(`build_rom.LEDS`: MSR·IC 영역 × 빨강·초록·파랑)의 `brightness` 권한 줄 |
 | `reader/reader.cil.j2` | `plat_sepolicy.cil` 끝에 덧붙임 | 같은 LED 6개의 `brightness`·`max_brightness` sysfs 라벨(`genfscon`) |
+| `ir/npay-ir.rc.j2` | `/system/etc/init/npay-ir.rc` | IR LED(`build_rom.IR_LED`)의 `brightness` 권한 줄 |
+| `ir/ir.cil.j2` | `plat_sepolicy.cil` 끝에 덧붙임 | 같은 IR LED의 `brightness` sysfs 라벨(`genfscon`) |
 | `boot/npay-adb.j2` | `/system/bin/npay-adb` | `NPAY_BUILD`, `NPAY_ADB` |
 | `boot/npay-keyboard.j2` | `/system/bin/npay-keyboard` | `NPAY_SCREEN_TIMEOUT`, `NPAY_KEYBOARD`, `NPAY_KEYBOARD_PREFS` |
 | `boot/npay-defaults.j2` | `/system/bin/npay-defaults` | 위 값 모두와 `NPAY_SETUP`, 점검 앱 옵션과 경로, 이 스크립트가 넣을 수 있는 화면 꺼짐 값 목록 |
 | `boot/npay-usb.j2` | `/system/bin/npay-usb` | 없음 (USB-C 스위치) |
 | `keyboard/keyboard-preferences.xml.j2` | `/system/etc/npay-keyboard-preferences.xml` | 처음 쓸 배열(`selected_subtype`)과 켜 둘 배열(`enabled_subtypes`) |
 
-템플릿을 거치지 않고 그대로 쓰는 파일도 있어요. C++ 소스(`reader/`의 `service.cpp`, `reader.cpp`, `reader.hpp`, `protocol.hpp`), `tools/npay-hw`, `boot/npay-defaults.rc`(init 서비스), `reader/file_contexts`(`plat_file_contexts` 끝에 덧붙임), `boot/npay-boot.cil`(`plat_sepolicy.cil` 끝에 덧붙임)이에요. 부팅 스크립트는 공통 조각 `boot/_options.j2`(빌드 옵션 머리), `boot/_adb_on.j2`(이번 부팅에 USB 디버깅을 어떻게 할지), `boot/_signature.j2`(옵션 묶음 적용 표시)를 함께 써요. 이름이 `_`로 시작하는 조각은 이미지에 따로 들어가지 않아요. `launcher/`는 홈 기본 배치 APK의 재료(`AndroidManifest.xml`, `res/xml/partner_default_layout.xml`)예요.
+템플릿을 거치지 않고 그대로 쓰는 파일도 있어요. C++ 소스(`reader/`의 `service.cpp`, `reader.cpp`, `reader.hpp`, `protocol.hpp`와 `ir/`의 `service.cpp`, `ir.hpp`), `tools/npay-hw`, `boot/npay-defaults.rc`(init 서비스), `reader/file_contexts`·`ir/file_contexts`(`plat_file_contexts` 끝에 덧붙임), `boot/npay-boot.cil`(`plat_sepolicy.cil` 끝에 덧붙임)이에요. 부팅 스크립트는 공통 조각 `boot/_options.j2`(빌드 옵션 머리), `boot/_adb_on.j2`(이번 부팅에 USB 디버깅을 어떻게 할지), `boot/_signature.j2`(옵션 묶음 적용 표시)를 함께 써요. 이름이 `_`로 시작하는 조각은 이미지에 따로 들어가지 않아요. `launcher/`는 홈 기본 배치 APK의 재료(`AndroidManifest.xml`, `res/xml/partner_default_layout.xml`)예요.
 
 **build id**는 아래를 묶은 SHA-256의 앞 16자리예요(`compute_build_id`). 같은 입력과 옵션이면 같은 값이에요. 기기는 이 값이 바뀐 첫 부팅을 새 빌드의 첫 부팅으로 봐요.
 
@@ -853,7 +855,7 @@ def build(args, stage, tmp):
     variant, base_sha = copy_base(args.base, image)   # 복사한 뒤 크기·SHA-256으로 REFERENCES의 베이스인지 알아봐요
     options = build_options(args, variant)            # --play·--lineage가 베이스와 다르면 멈춰요
     fs_size = strip_avb_footer(image)                 # 아래 strip_avb_footer
-    compile_hardware(stage, args, tmp)                # npay-reader, npay-hardware-sdk.jar, npay-diag.jar
+    compile_hardware(stage, args, tmp)                # npay-reader, npay-ir, npay-hardware-sdk.jar, npay-diag.jar
     hwtest = build_hwtest(stage, args, tmp) if args.hw_test == "include" else None
     layout = build_launcher_layout(stage, args, tmp)  # npay-launcher-layout.apk
     build_id = compute_build_id(base_sha, options, args, stage, hwtest, layout)
@@ -886,16 +888,19 @@ def add_selinux_policy(w, ref):
     mapping = fs.read(SELINUX + f"mapping/{ref.mapping}.cil")          # 23.2는 202504, 22.2는 202404
     hash_path = SELINUX + "plat_sepolicy_and_mapping.sha256"
     assert hashlib.sha256(original + mapping).hexdigest() == fs.read(hash_path).decode().strip()
-    policy = original + b"\n" + render("reader/reader.cil.j2", leds=LEDS).encode() + b"\n" \
-        + (TEMPLATES / "boot/npay-boot.cil").read_bytes()
+    rules = render("reader/reader.cil.j2", leds=LEDS) + "\n" + render("ir/ir.cil.j2", led=IR_LED)
+    policy = original + b"\n" + rules.encode() + b"\n" + (TEMPLATES / "boot/npay-boot.cil").read_bytes()
     w.put(SELINUX + "plat_file_contexts", fs.read(SELINUX + "plat_file_contexts") + b"\n"
-          + (TEMPLATES / "reader/file_contexts").read_bytes(), replace=True)
+          + (TEMPLATES / "reader/file_contexts").read_bytes() + (TEMPLATES / "ir/file_contexts").read_bytes(),
+          replace=True)
     w.put(SELINUX + "plat_sepolicy.cil", policy, replace=True)
     w.put(hash_path, (hashlib.sha256(policy + mapping).hexdigest() + "\n").encode(), replace=True)
 
 def add_reader_and_defaults(w, stage, options, build_id):
     w.put("/system/bin/npay-reader", (stage / "npay-reader").read_bytes(), 0o755, "npay_reader_exec")
     w.put("/system/etc/init/npay-reader.rc", render("reader/npay-reader.rc.j2", leds=LEDS).encode())
+    w.put("/system/bin/npay-ir", (stage / "npay-ir").read_bytes(), 0o755, "npay_ir_exec")
+    w.put("/system/etc/init/npay-ir.rc", render("ir/npay-ir.rc.j2", led=IR_LED).encode())
     w.put("/system/etc/npay-hardware-sdk.jar", (stage / "npay-hardware-sdk.jar").read_bytes())
     w.put("/system/framework/npay-diag.jar", (stage / "npay-diag.jar").read_bytes())
     w.put("/system/bin/npay-hw", (TEMPLATES / "tools/npay-hw").read_bytes(), 0o755)
@@ -935,6 +940,8 @@ NPAY_SETUP=normal
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android35-clang++ \
   -std=c++17 -O2 -fstack-protector-strong -Wall -Wextra -Werror -static-libstdc++ -fPIE -pie \
   -Wl,-z,relro,-z,now,-z,max-page-size=16384 -s templates/reader/service.cpp templates/reader/reader.cpp -o <stage>/npay-reader
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android35-clang++ <위와 같은 플래그> \
+  templates/ir/service.cpp -lcamera2ndk -llog -o <stage>/npay-ir
 kotlinc -jvm-target 1.8 -classpath "$JAR" sdk/src/main/kotlin -d <stage>/npay-hardware-sdk.jar
 kotlinc -jvm-target 1.8 @<임시>/diag.classpath.args sdk/src/cli/kotlin \
   -include-runtime -no-reflect -d <임시>/cli-runtime.jar          # classpath: android.jar + SDK jar

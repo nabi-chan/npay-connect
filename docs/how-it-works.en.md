@@ -826,13 +826,15 @@ Files put into the image that carry build options or repeated values are Jinja t
 | --- | --- | --- |
 | `reader/npay-reader.rc.j2` | `/system/etc/init/npay-reader.rc` | `brightness` permission lines for the 6 LEDs (`build_rom.LEDS`: MSR and IC zones × red, green, blue) |
 | `reader/reader.cil.j2` | Appended to the end of `plat_sepolicy.cil` | `brightness` and `max_brightness` sysfs labels (`genfscon`) for the same 6 LEDs |
+| `ir/npay-ir.rc.j2` | `/system/etc/init/npay-ir.rc` | `brightness` permission lines for the IR LED (`build_rom.IR_LED`) |
+| `ir/ir.cil.j2` | Appended to the end of `plat_sepolicy.cil` | `brightness` sysfs label (`genfscon`) for the same IR LED |
 | `boot/npay-adb.j2` | `/system/bin/npay-adb` | `NPAY_BUILD`, `NPAY_ADB` |
 | `boot/npay-keyboard.j2` | `/system/bin/npay-keyboard` | `NPAY_SCREEN_TIMEOUT`, `NPAY_KEYBOARD`, `NPAY_KEYBOARD_PREFS` |
 | `boot/npay-defaults.j2` | `/system/bin/npay-defaults` | All of the above plus `NPAY_SETUP`, the test app option and path, and the list of screen timeout values this script can set |
 | `boot/npay-usb.j2` | `/system/bin/npay-usb` | None (USB-C switch) |
 | `keyboard/keyboard-preferences.xml.j2` | `/system/etc/npay-keyboard-preferences.xml` | The layout used first (`selected_subtype`) and the layouts to enable (`enabled_subtypes`) |
 
-Some files are used as is, without templating: the C++ sources (`service.cpp`, `reader.cpp`, `reader.hpp`, `protocol.hpp` in `reader/`), `tools/npay-hw`, `boot/npay-defaults.rc` (init services), `reader/file_contexts` (appended to the end of `plat_file_contexts`) and `boot/npay-boot.cil` (appended to the end of `plat_sepolicy.cil`). The boot scripts share the partials `boot/_options.j2` (build option header), `boot/_adb_on.j2` (what to do with USB debugging on this boot) and `boot/_signature.j2` (the mark that a set of options was applied). Partials whose names start with `_` are not put into the image on their own. `launcher/` holds the inputs for the default home layout APK (`AndroidManifest.xml`, `res/xml/partner_default_layout.xml`).
+Some files are used as is, without templating: the C++ sources (`service.cpp`, `reader.cpp`, `reader.hpp`, `protocol.hpp` in `reader/`, and `service.cpp`, `ir.hpp` in `ir/`), `tools/npay-hw`, `boot/npay-defaults.rc` (init services), `reader/file_contexts` and `ir/file_contexts` (appended to the end of `plat_file_contexts`) and `boot/npay-boot.cil` (appended to the end of `plat_sepolicy.cil`). The boot scripts share the partials `boot/_options.j2` (build option header), `boot/_adb_on.j2` (what to do with USB debugging on this boot) and `boot/_signature.j2` (the mark that a set of options was applied). Partials whose names start with `_` are not put into the image on their own. `launcher/` holds the inputs for the default home layout APK (`AndroidManifest.xml`, `res/xml/partner_default_layout.xml`).
 
 The **build id** is the first 16 characters of a SHA-256 over the following (`compute_build_id`). The same inputs and options give the same value. The device treats the first boot on which this value changes as the first boot of a new build.
 
@@ -853,7 +855,7 @@ def build(args, stage, tmp):
     variant, base_sha = copy_base(args.base, image)   # after copying, identify the REFERENCES base by size and SHA-256
     options = build_options(args, variant)            # stops if --play or --lineage differs from the base
     fs_size = strip_avb_footer(image)                 # strip_avb_footer below
-    compile_hardware(stage, args, tmp)                # npay-reader, npay-hardware-sdk.jar, npay-diag.jar
+    compile_hardware(stage, args, tmp)                # npay-reader, npay-ir, npay-hardware-sdk.jar, npay-diag.jar
     hwtest = build_hwtest(stage, args, tmp) if args.hw_test == "include" else None
     layout = build_launcher_layout(stage, args, tmp)  # npay-launcher-layout.apk
     build_id = compute_build_id(base_sha, options, args, stage, hwtest, layout)
@@ -886,16 +888,19 @@ def add_selinux_policy(w, ref):
     mapping = fs.read(SELINUX + f"mapping/{ref.mapping}.cil")          # 202504 for 23.2, 202404 for 22.2
     hash_path = SELINUX + "plat_sepolicy_and_mapping.sha256"
     assert hashlib.sha256(original + mapping).hexdigest() == fs.read(hash_path).decode().strip()
-    policy = original + b"\n" + render("reader/reader.cil.j2", leds=LEDS).encode() + b"\n" \
-        + (TEMPLATES / "boot/npay-boot.cil").read_bytes()
+    rules = render("reader/reader.cil.j2", leds=LEDS) + "\n" + render("ir/ir.cil.j2", led=IR_LED)
+    policy = original + b"\n" + rules.encode() + b"\n" + (TEMPLATES / "boot/npay-boot.cil").read_bytes()
     w.put(SELINUX + "plat_file_contexts", fs.read(SELINUX + "plat_file_contexts") + b"\n"
-          + (TEMPLATES / "reader/file_contexts").read_bytes(), replace=True)
+          + (TEMPLATES / "reader/file_contexts").read_bytes() + (TEMPLATES / "ir/file_contexts").read_bytes(),
+          replace=True)
     w.put(SELINUX + "plat_sepolicy.cil", policy, replace=True)
     w.put(hash_path, (hashlib.sha256(policy + mapping).hexdigest() + "\n").encode(), replace=True)
 
 def add_reader_and_defaults(w, stage, options, build_id):
     w.put("/system/bin/npay-reader", (stage / "npay-reader").read_bytes(), 0o755, "npay_reader_exec")
     w.put("/system/etc/init/npay-reader.rc", render("reader/npay-reader.rc.j2", leds=LEDS).encode())
+    w.put("/system/bin/npay-ir", (stage / "npay-ir").read_bytes(), 0o755, "npay_ir_exec")
+    w.put("/system/etc/init/npay-ir.rc", render("ir/npay-ir.rc.j2", led=IR_LED).encode())
     w.put("/system/etc/npay-hardware-sdk.jar", (stage / "npay-hardware-sdk.jar").read_bytes())
     w.put("/system/framework/npay-diag.jar", (stage / "npay-diag.jar").read_bytes())
     w.put("/system/bin/npay-hw", (TEMPLATES / "tools/npay-hw").read_bytes(), 0o755)
@@ -935,6 +940,8 @@ NPAY_SETUP=normal
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android35-clang++ \
   -std=c++17 -O2 -fstack-protector-strong -Wall -Wextra -Werror -static-libstdc++ -fPIE -pie \
   -Wl,-z,relro,-z,now,-z,max-page-size=16384 -s templates/reader/service.cpp templates/reader/reader.cpp -o <stage>/npay-reader
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android35-clang++ <same flags as above> \
+  templates/ir/service.cpp -lcamera2ndk -llog -o <stage>/npay-ir
 kotlinc -jvm-target 1.8 -classpath "$JAR" sdk/src/main/kotlin -d <stage>/npay-hardware-sdk.jar
 kotlinc -jvm-target 1.8 @<tmp>/diag.classpath.args sdk/src/cli/kotlin \
   -include-runtime -no-reflect -d <tmp>/cli-runtime.jar          # classpath: android.jar + SDK jar

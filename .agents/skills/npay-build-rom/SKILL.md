@@ -13,6 +13,7 @@ description: Npay Connect용 LineageOS 23.2(또는 22.2) system.img를 빌드하
 - `templates/`: 이미지에 넣는 파일. `.j2`는 `build_rom.render()`가 Jinja2로 렌더링해요(`trim_blocks`, `lstrip_blocks`, `StrictUndefined`). 경로는 `templates/` 기준이에요(예: `render("boot/npay-adb.j2")`).
   - `boot/`: 부팅 뒤 스크립트 `npay-adb.j2`(root, 유선 ADB·루트 디버깅), `npay-keyboard.j2`(root, 키보드 설정), `npay-defaults.j2`(shell, 나머지 기본값)와 `npay-defaults.rc`. 공통 조각 `_options.j2`(빌드 옵션 머리, `options("build", "adb", …)`로 필요한 값만), `_adb_on.j2`(이번 부팅에 ADB를 켤지), `_signature.j2`(옵션 묶음 적용 표시)를 같이 써요. `_`로 시작하는 조각은 이미지에 따로 넣지 않아요.
   - `reader/`: 리더 서비스 C++(`service.cpp`, `reader.cpp`, `reader.hpp`, `protocol.hpp`), `npay-reader.rc.j2`·`reader.cil.j2`(`build_rom.LEDS`로 LED 권한 줄과 SELinux 라벨을 반복), `file_contexts`.
+  - `ir/`: IR LED 서비스 `npay-ir` C++(`service.cpp`, 켤지 정하는 규칙 `ir.hpp`, 호스트 시험 `tests/ir_test.cpp`), `npay-ir.rc.j2`·`ir.cil.j2`(`build_rom.IR_LED`로 LED 권한 줄과 SELinux 라벨), `file_contexts`. 부팅이 끝난 뒤(`sys.boot_completed=1`) 시작해요.
   - `keyboard/keyboard-preferences.xml.j2`: 켤 언어(`enabled_subtypes`)와 처음 배열(`selected_subtype`), 숫자 줄·진동 기본값.
   - `launcher/`: 홈 기본 배치 APK의 매니페스트와 `res/xml/partner_default_layout.xml`.
   - `tools/npay-hw`: 기기 셸 진단기.
